@@ -1,0 +1,6 @@
+{
+  "name": "HOMOTOZ Admin Portal",
+  "description": "Professional web-based admin dashboard for HOMOTOZ Smart Home Security & Automation operations, catalog, orders, technicians, and reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

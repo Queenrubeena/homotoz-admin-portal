@@ -1,0 +1,12 @@
+{
+  "projectId": "homotoz",
+  "appId": "1:301890257556:web:b30682590b6918166b6a81",
+  "apiKey": "AIzaSyACxkAoRc2ZJYQRyIlKtT_KUe2-hpQH43E",
+  "authDomain": "homotoz.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "homotoz.firebasestorage.app",
+  "messagingSenderId": "301890257556",
+  "measurementId": "G-8HNPZJ25HB",
+  "oAuthClientId": "146728165656-k19crbgcnk42bm492mo6g9668h86d8ce.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}

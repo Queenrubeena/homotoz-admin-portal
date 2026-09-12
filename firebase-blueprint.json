@@ -1,0 +1,549 @@
+{
+  "entities": {
+    "products": {
+      "title": "Product",
+      "description": "Catalog of hardware products sold and installed by Homotoz",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "description": "Unique product SKU / ID (e.g., PRD-101)" },
+        "itemType": { "type": "string", "description": "CCTV Item Group: CAMERA | DVR_NVR | STORAGE | POWER_SUPPLY | CABLE | CONNECTOR | PVC_BOX | RACK | INSTALLATION" },
+        "categoryId": { "type": "string", "description": "Category ID reference (e.g., cat-cctv)" },
+        "category": { "type": "string", "description": "Product category title" },
+        "productType": { "type": "string", "description": "Canonical product classification (e.g., HD Camera, IP Camera, WiFi Camera, PTZ Camera)" },
+        "subCategory": { "type": "string", "description": "Sub-category designation (matches productType for CCTV)" },
+        "brand": { "type": "string", "description": "Brand manufacturer name (e.g., HOMOTOZ Pro, Hikvision, Yale, Proteq)" },
+        "productName": { "type": "string", "description": "Product full title" },
+        "model": { "type": "string", "description": "Model number or variant code" },
+        "variant": { "type": "string", "description": "Resolution / Type / Finish variant (e.g., 3MP HD Color + Mic, 4 Channel, 1TB, 2U)" },
+        "resolution": { "type": "string", "description": "Camera optical sensor resolution (e.g., 3MP, 2MP, 5MP, 4K)" },
+        "indoorOutdoor": { "type": "string", "description": "Environmental rating (Indoor, Outdoor, Indoor/Outdoor)" },
+        "cameraStyle": { "type": "string", "description": "Form factor (Bullet, Dome, PTZ, Cube)" },
+        "description": { "type": "string", "description": "Technical and feature description" },
+        "specifications": { "type": "string", "description": "Detailed bulleted technical specifications" },
+        "price": { "type": "number", "description": "Base price before taxes in INR" },
+        "unitType": { "type": "string", "description": "Unit pricing metric (Per Piece, Per Camera, Per Meter, Per Unit, Per Set)" },
+        "gstRate": { "type": "number", "description": "GST rate percentage (e.g., 18)" },
+        "finalPrice": { "type": "number", "description": "Final price including GST in INR" },
+        "imageUrl": { "type": "string", "description": "Firebase Cloud Storage download URL" },
+        "active": { "type": "boolean", "description": "Catalog visibility flag (true = active, false = inactive)" },
+        "sortOrder": { "type": "number", "description": "Display order index in catalog" },
+        "stockStatus": { "type": "string", "description": "In Stock | Low Stock | Out of Stock" },
+        "createdAt": { "type": "string", "description": "Creation ISO timestamp" },
+        "updatedAt": { "type": "string", "description": "Last update ISO timestamp" }
+      },
+      "required": ["productId", "categoryId", "brand", "productName", "model", "price", "gstRate", "finalPrice", "imageUrl", "active", "createdAt", "updatedAt"]
+    },
+    "services": {
+      "title": "ServiceItem",
+      "description": "Inspection, check-up, and labor services catalog (25 standard items)",
+      "type": "object",
+      "properties": {
+        "serviceId": { "type": "string", "description": "Unique service ID (e.g., SRV-101)" },
+        "categoryId": { "type": "string", "description": "Category ID reference (e.g., cat-cctv)" },
+        "category": { "type": "string", "description": "Service category designation" },
+        "serviceName": { "type": "string", "description": "Service title" },
+        "unitType": { "type": "string", "description": "Pricing unit (e.g., Per Camera, Per Lock, Per Visit)" },
+        "basePrice": { "type": "number", "description": "Base labor price before GST in INR" },
+        "gstRate": { "type": "number", "description": "GST percentage" },
+        "finalPrice": { "type": "number", "description": "Final price including GST in INR" },
+        "description": { "type": "string", "description": "Scope of work description" },
+        "active": { "type": "boolean", "description": "Service active status toggle" },
+        "estimatedDuration": { "type": "string", "description": "Inspection duration estimate" },
+        "isComplaintService": { "type": "boolean", "description": "Flag for diagnosis dispatch" },
+        "createdAt": { "type": "string", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "description": "Last update timestamp" }
+      },
+      "required": ["serviceId", "categoryId", "serviceName", "unitType", "basePrice", "gstRate", "finalPrice", "active"]
+    },
+    "categories": {
+      "title": "Category",
+      "description": "Main smart security and automation categories",
+      "type": "object",
+      "properties": {
+        "categoryId": { "type": "string", "description": "Unique category identifier (e.g., cat-cctv)" },
+        "name": { "type": "string", "description": "Category display name" },
+        "icon": { "type": "string", "description": "Lucide icon identifier or SVG name" },
+        "description": { "type": "string", "description": "Category scope description" },
+        "sortOrder": { "type": "number", "description": "Display order" },
+        "active": { "type": "boolean", "description": "Active visibility flag" },
+        "bannerUrl": { "type": "string", "description": "Optional category banner image URL" }
+      },
+      "required": ["categoryId", "name", "sortOrder", "active"]
+    },
+    "brands": {
+      "title": "Brand",
+      "description": "Hardware and automation partner brands",
+      "type": "object",
+      "properties": {
+        "brandId": { "type": "string", "description": "Unique brand identifier (e.g., brand-homotoz)" },
+        "name": { "type": "string", "description": "Brand manufacturer name" },
+        "logoUrl": { "type": "string", "description": "Brand logo image URL" },
+        "categoryIds": { "type": "string", "description": "Comma separated or serialized categories" },
+        "active": { "type": "boolean", "description": "Active flag" },
+        "sortOrder": { "type": "number", "description": "Display order" }
+      },
+      "required": ["brandId", "name", "active"]
+    },
+    "orders": {
+      "title": "Order",
+      "description": "Customer service bookings and installation orders",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Order identifier (e.g., ORD-9012)" },
+        "customerName": { "type": "string", "description": "Customer name" },
+        "customerPhone": { "type": "string", "description": "Customer phone number" },
+        "customerEmail": { "type": "string", "description": "Customer email" },
+        "serviceAddress": { "type": "string", "description": "Installation address" },
+        "category": { "type": "string", "description": "Main category" },
+        "items": { "type": "string", "description": "Array of ordered products/services serialized" },
+        "itemSummary": { "type": "string", "description": "Summary line of items" },
+        "totalAmount": { "type": "number", "description": "Total order amount in INR" },
+        "advancePaid": { "type": "number", "description": "Advance paid amount" },
+        "balanceAmount": { "type": "number", "description": "Remaining balance" },
+        "bookingDate": { "type": "string", "description": "Date and time of booking" },
+        "preferredSlot": { "type": "string", "description": "Preferred service time slot" },
+        "technicianId": { "type": "string", "description": "Assigned technician ID" },
+        "technicianName": { "type": "string", "description": "Assigned technician name" },
+        "technicianPhone": { "type": "string", "description": "Assigned technician contact phone number" },
+        "technicianPhotoUrl": { "type": "string", "description": "Assigned technician profile photo URL" },
+        "technicianAssignedAt": { "type": "string", "description": "ISO timestamp of technician assignment" },
+        "status": { "type": "string", "description": "Pending | Confirmed | Technician Assigned | In Progress | Completed | Cancelled" },
+        "paymentStatus": { "type": "string", "description": "Pending | Partially Paid | Paid | Refunded" },
+        "paymentMethod": { "type": "string", "description": "UPI | Credit/Debit Card | Net Banking | Cash on Service" },
+        "notes": { "type": "string", "description": "Special instructions" }
+      },
+      "required": ["id", "customerName", "customerPhone", "serviceAddress", "totalAmount", "status", "paymentStatus"]
+    },
+    "customers": {
+      "title": "Customer",
+      "description": "Registered customer profiles and address books",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Customer ID (e.g., CUST-801)" },
+        "name": { "type": "string", "description": "Customer full name" },
+        "phone": { "type": "string", "description": "Phone number" },
+        "email": { "type": "string", "description": "Email address" },
+        "address": { "type": "string", "description": "Primary street address" },
+        "city": { "type": "string", "description": "City" },
+        "pincode": { "type": "string", "description": "Postal pin code" },
+        "totalOrders": { "type": "number", "description": "Lifetime order count" },
+        "totalSpent": { "type": "number", "description": "Total lifetime spend in INR" },
+        "status": { "type": "string", "description": "Active | Inactive" },
+        "registeredDate": { "type": "string", "description": "Registration date" }
+      },
+      "required": ["id", "name", "phone", "status"]
+    },
+    "technicians": {
+      "title": "Technician",
+      "description": "Certified field technicians roster for dispatches",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Technician ID (e.g., TECH-01)" },
+        "name": { "type": "string", "description": "Technician full name" },
+        "phone": { "type": "string", "description": "Phone number" },
+        "email": { "type": "string", "description": "Email address" },
+        "experienceYears": { "type": "number", "description": "Years of experience" },
+        "assignedOrdersCount": { "type": "number", "description": "Currently assigned active jobs" },
+        "currentStatus": { "type": "string", "description": "Available | Assigned | Busy | Offline" },
+        "isActive": { "type": "boolean", "description": "Roster active toggle" },
+        "rating": { "type": "number", "description": "Average review rating (0.0 to 5.0)" },
+        "completedJobsCount": { "type": "number", "description": "Lifetime completed installations" },
+        "joiningDate": { "type": "string", "description": "Date joined" }
+      },
+      "required": ["id", "name", "phone", "currentStatus", "isActive"]
+    },
+    "complaints": {
+      "title": "ServiceComplaint",
+      "description": "Customer diagnosis and repair service complaint requests",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Complaint ticket ID (e.g., REQ-301)" },
+        "customerName": { "type": "string", "description": "Customer name" },
+        "customerPhone": { "type": "string", "description": "Customer phone number" },
+        "category": { "type": "string", "description": "Affected category" },
+        "serviceName": { "type": "string", "description": "Associated check-up service" },
+        "issueDescription": { "type": "string", "description": "Detailed customer grievance or symptom" },
+        "amount": { "type": "number", "description": "Inspection fee in INR" },
+        "status": { "type": "string", "description": "Open | Technician Assigned | In Progress | Resolved | Closed" },
+        "date": { "type": "string", "description": "Date logged" },
+        "urgency": { "type": "string", "description": "Standard | Urgent | Emergency" },
+        "technicianName": { "type": "string", "description": "Assigned technician" }
+      },
+      "required": ["id", "customerName", "customerPhone", "serviceName", "status"]
+    },
+    "payments": {
+      "title": "Payment",
+      "description": "Financial ledger transactions and online/offline receipt records",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Payment ID (e.g., PAY-7001)" },
+        "orderId": { "type": "string", "description": "Associated order ID" },
+        "customerName": { "type": "string", "description": "Customer name" },
+        "customerPhone": { "type": "string", "description": "Customer phone" },
+        "totalAmount": { "type": "number", "description": "Total order amount" },
+        "amountPaid": { "type": "number", "description": "Amount paid in transaction" },
+        "balance": { "type": "number", "description": "Remaining balance" },
+        "paymentMethod": { "type": "string", "description": "UPI | Credit/Debit Card | Net Banking | Cash on Service" },
+        "paymentStatus": { "type": "string", "description": "Pending | Paid | Partially Paid | Failed | Refunded" },
+        "paymentDate": { "type": "string", "description": "Transaction timestamp" },
+        "transactionRef": { "type": "string", "description": "Gateway / UTR reference number" }
+      },
+      "required": ["id", "orderId", "customerName", "amountPaid", "paymentStatus"]
+    },
+    "app_settings": {
+      "title": "AppSettings",
+      "description": "Global application configuration and business rules for Admin and Android Customer App",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Document ID (usually 'global')" },
+        "companyName": { "type": "string", "description": "Brand company name" },
+        "tagline": { "type": "string", "description": "Company tagline" },
+        "supportPhone": { "type": "string", "description": "Customer support phone" },
+        "supportEmail": { "type": "string", "description": "Customer support email" },
+        "defaultHardwareGst": { "type": "number", "description": "Default hardware GST percentage (18)" },
+        "defaultServiceGst": { "type": "number", "description": "Default service GST percentage (18)" },
+        "bookingAdvancePercentage": { "type": "number", "description": "Required advance percentage (20)" },
+        "minAdvanceAmount": { "type": "number", "description": "Minimum advance amount in INR (499)" },
+        "allowCashOnDelivery": { "type": "boolean", "description": "Cash on service option toggle" },
+        "currency": { "type": "string", "description": "Currency code (INR)" },
+        "currencySymbol": { "type": "string", "description": "Currency symbol (₹)" },
+        "minAppVersion": { "type": "string", "description": "Minimum supported customer app version" },
+        "maintenanceMode": { "type": "boolean", "description": "Maintenance mode flag" }
+      },
+      "required": ["companyName", "supportPhone", "defaultHardwareGst", "defaultServiceGst"]
+    },
+    "admin_users": {
+      "title": "AdminUser",
+      "description": "Admin and staff user accounts with granular module-level permissions and role tiers",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID or generated staff identifier" },
+        "email": { "type": "string", "description": "Staff account email address" },
+        "displayName": { "type": "string", "description": "Staff full name" },
+        "phone": { "type": "string", "description": "Staff phone number" },
+        "role": { "type": "string", "description": "SUPER_ADMIN | OPERATIONS_MANAGER | CATALOG_LEAD | SUPPORT_STAFF | CUSTOM" },
+        "status": { "type": "string", "description": "active | inactive" },
+        "permissions": { "type": "string", "description": "Granular module permissions mapping" },
+        "customPermissions": { "type": "boolean", "description": "Flag if custom override permissions are used" },
+        "lastLoginAt": { "type": "string", "description": "Timestamp of most recent login" },
+        "lastActiveAt": { "type": "string", "description": "Timestamp of most recent interaction" },
+        "createdAt": { "type": "string", "description": "Creation timestamp ISO" },
+        "createdBy": { "type": "string", "description": "Email or UID of admin who created this account" },
+        "updatedAt": { "type": "string", "description": "Last modification timestamp ISO" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "createdAt"]
+    },
+    "expenses": {
+      "title": "Expense",
+      "description": "Operating and material expenses logged by staff with receipt attachments",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique expense record ID" },
+        "date": { "type": "string", "description": "Expense occurrence date (YYYY-MM-DD)" },
+        "category": { "type": "string", "description": "Expense category" },
+        "amount": { "type": "number", "description": "Expense amount in INR" },
+        "paymentMode": { "type": "string", "description": "Payment method" },
+        "description": { "type": "string", "description": "Expense description" },
+        "vendorPayee": { "type": "string", "description": "Recipient vendor or payee name" },
+        "receiptUrl": { "type": "string", "description": "Receipt image or document download URL" }
+      },
+      "required": ["id", "date", "category", "amount", "paymentMode", "description"]
+    },
+    "suppliers": {
+      "title": "Supplier",
+      "description": "Hardware and materials suppliers and vendor directory",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique supplier ID (e.g., SUP-101)" },
+        "name": { "type": "string", "description": "Supplier business or trading name" },
+        "phone": { "type": "string", "description": "Primary phone number" },
+        "email": { "type": "string", "description": "Contact email" },
+        "gstin": { "type": "string", "description": "Supplier GST identification number" },
+        "address": { "type": "string", "description": "Business warehouse address" },
+        "contactPerson": { "type": "string", "description": "Sales manager or primary contact name" },
+        "status": { "type": "string", "description": "Active | Inactive" },
+        "totalPurchases": { "type": "number", "description": "Cumulative purchases in INR" },
+        "totalPaid": { "type": "number", "description": "Cumulative settled payments in INR" },
+        "totalDue": { "type": "number", "description": "Outstanding payable balance in INR" }
+      },
+      "required": ["id", "name", "phone", "status"]
+    },
+    "purchases": {
+      "title": "Purchase",
+      "description": "Purchase bills and PO invoices from hardware suppliers with stock-in sync",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique purchase bill ID (e.g. PO-1001)" },
+        "billNumber": { "type": "string", "description": "Supplier invoice / bill number" },
+        "supplierId": { "type": "string", "description": "Supplier ID reference" },
+        "supplierName": { "type": "string", "description": "Supplier business name" },
+        "purchaseDate": { "type": "string", "description": "Bill date (YYYY-MM-DD)" },
+        "items": { "type": "string", "description": "JSON array of purchase line items" },
+        "subTotal": { "type": "number", "description": "Subtotal before tax & discount in INR" },
+        "totalDiscount": { "type": "number", "description": "Total discount in INR" },
+        "totalGst": { "type": "number", "description": "Total GST amount in INR" },
+        "grandTotal": { "type": "number", "description": "Grand total payable in INR" },
+        "amountPaid": { "type": "number", "description": "Amount paid to supplier in INR" },
+        "balanceDue": { "type": "number", "description": "Outstanding balance due in INR" },
+        "paymentStatus": { "type": "string", "description": "Paid | Partially Paid | Due" },
+        "status": { "type": "string", "description": "Ordered | Received | Cancelled" },
+        "stockUpdated": { "type": "boolean", "description": "Whether stock was credited to inventory" }
+      },
+      "required": ["id", "supplierId", "supplierName", "purchaseDate", "grandTotal", "paymentStatus", "status"]
+    },
+    "stock_transactions": {
+      "title": "StockTransaction",
+      "description": "Audit trail of all physical stock movements, purchases stock-in, order fulfillment stock-out, and manual adjustments",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique transaction ID" },
+        "productId": { "type": "string", "description": "Product ID" },
+        "productName": { "type": "string", "description": "Product title" },
+        "type": { "type": "string", "description": "PURCHASE_IN | ORDER_OUT | ADJUSTMENT_ADD | ADJUSTMENT_SUB | MANUAL_IN | MANUAL_OUT | RETURN_IN" },
+        "quantity": { "type": "number", "description": "Quantity moved" },
+        "previousStock": { "type": "number", "description": "Previous stock quantity" },
+        "newStock": { "type": "number", "description": "New stock quantity" },
+        "referenceType": { "type": "string", "description": "PURCHASE | ORDER | ADJUSTMENT | MANUAL" },
+        "referenceId": { "type": "string", "description": "PO or Order or Adjustment ID" },
+        "reason": { "type": "string", "description": "Reason for movement or adjustment" },
+        "actorName": { "type": "string", "description": "Staff or system actor" },
+        "timestamp": { "type": "string", "description": "Timestamp ISO" }
+      },
+      "required": ["id", "productId", "productName", "type", "quantity", "previousStock", "newStock", "reason", "timestamp"]
+    },
+    "audit_logs": {
+      "title": "AuditLog",
+      "description": "Immutable operational audit log recording all administrative modifications, logins, and status transitions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique audit log entry ID" },
+        "timestamp": { "type": "string", "description": "ISO timestamp of event occurrence" },
+        "actorUid": { "type": "string", "description": "Firebase Auth UID of executing admin" },
+        "actorEmail": { "type": "string", "description": "Email of executing admin" },
+        "actorName": { "type": "string", "description": "Display name of executing admin" },
+        "actorRole": { "type": "string", "description": "Role of executing admin at time of event" },
+        "module": { "type": "string", "description": "Target module: Products | Services | Orders | Staff | Settings | Technicians | Payments | Complaints" },
+        "actionType": { "type": "string", "description": "CREATE | UPDATE | DELETE | STATUS_CHANGE | LOGIN | LOGOUT | PERMISSION_CHANGE | SETTINGS_CHANGE" },
+        "targetId": { "type": "string", "description": "ID of resource modified (e.g. PRD-101, ORD-9012)" },
+        "targetName": { "type": "string", "description": "Descriptive name of target resource" },
+        "description": { "type": "string", "description": "Human-readable summary of the action" },
+        "beforeState": { "type": "string", "description": "Serialized previous state snapshot or changed fields" },
+        "afterState": { "type": "string", "description": "Serialized new state snapshot or changed fields" },
+        "metadata": { "type": "string", "description": "Additional context, client IP, or user agent" }
+      },
+      "required": ["id", "timestamp", "actorEmail", "module", "actionType", "description"]
+    },
+    "admin_activity_logs": {
+      "title": "AdminActivityLog",
+      "description": "Session tracking and authentication history for administrative users",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique activity ID" },
+        "timestamp": { "type": "string", "description": "Event timestamp" },
+        "uid": { "type": "string", "description": "Staff user UID" },
+        "email": { "type": "string", "description": "Staff email" },
+        "eventType": { "type": "string", "description": "LOGIN | LOGOUT | SESSION_REFRESH" },
+        "userAgent": { "type": "string", "description": "Browser user agent string" },
+        "ipAddress": { "type": "string", "description": "Client IP address if available" }
+      },
+      "required": ["id", "timestamp", "email", "eventType"]
+    },
+    "amc_plans": {
+      "title": "AMCPlan",
+      "description": "Annual maintenance contract packages with configurable visit entitlement, service frequency, and rates",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique plan ID (e.g., PLAN-CCTV-01)" },
+        "name": { "type": "string", "description": "Plan name (e.g., CCTV Comprehensive Annual Care)" },
+        "category": { "type": "string", "description": "Category (CCTV, Door Lock, Home Security, etc.)" },
+        "description": { "type": "string", "description": "Scope of maintenance and included services" },
+        "validityMonths": { "type": "number", "description": "Contract duration in months (e.g., 12)" },
+        "totalVisits": { "type": "number", "description": "Total visits entitlement" },
+        "routineServiceFrequencyMonths": { "type": "number", "description": "Routine service checkup interval in months" },
+        "breakdownVisitsIncluded": { "type": "number", "description": "Emergency breakdown visits included" },
+        "basePrice": { "type": "number", "description": "Base price before GST in INR" },
+        "gstRate": { "type": "number", "description": "GST rate percentage" },
+        "finalPrice": { "type": "number", "description": "Final price including GST in INR" },
+        "features": { "type": "string", "description": "Array of plan features" },
+        "active": { "type": "boolean", "description": "Active status toggle" }
+      },
+      "required": ["id", "name", "category", "validityMonths", "totalVisits", "basePrice", "finalPrice", "active"]
+    },
+    "amc_subscriptions": {
+      "title": "AMCSubscription",
+      "description": "Active and historical customer AMC contracts with visit entitlement tracking, routine service schedule, and renewal automation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique AMC subscription ID (e.g., AMC-2024-001)" },
+        "customerId": { "type": "string", "description": "Customer ID reference" },
+        "customerName": { "type": "string", "description": "Customer full name" },
+        "customerPhone": { "type": "string", "description": "Customer contact phone" },
+        "serviceAddress": { "type": "string", "description": "Service installation address" },
+        "category": { "type": "string", "description": "Security service category" },
+        "planId": { "type": "string", "description": "Linked AMC plan ID" },
+        "planName": { "type": "string", "description": "Plan title" },
+        "startDate": { "type": "string", "description": "Contract start date (YYYY-MM-DD)" },
+        "expiryDate": { "type": "string", "description": "Contract expiry date (YYYY-MM-DD)" },
+        "totalVisits": { "type": "number", "description": "Total visits entitlement" },
+        "visitsUsed": { "type": "number", "description": "Completed visits count" },
+        "visitsRemaining": { "type": "number", "description": "Remaining visit quota" },
+        "routineFrequencyMonths": { "type": "number", "description": "Frequency in months" },
+        "nextServiceDue": { "type": "string", "description": "Next scheduled routine service due date" },
+        "status": { "type": "string", "description": "Active | Expired | Renewed | Cancelled | Pending_Activation" },
+        "paymentStatus": { "type": "string", "description": "Paid | Partially Paid | Due | Pending" },
+        "totalAmount": { "type": "number", "description": "Total subscription value in INR" },
+        "amountPaid": { "type": "number", "description": "Total collected in INR" },
+        "balanceDue": { "type": "number", "description": "Outstanding balance in INR" },
+        "renewalDue": { "type": "boolean", "description": "Renewal alert flag" },
+        "assignedTechnicianId": { "type": "string", "description": "Preferred/Assigned technician ID" },
+        "assignedTechnicianName": { "type": "string", "description": "Assigned technician name" }
+      },
+      "required": ["id", "customerId", "customerName", "category", "planId", "startDate", "expiryDate", "totalVisits", "status", "paymentStatus"]
+    },
+    "amc_visits": {
+      "title": "AMCVisit",
+      "description": "Logged AMC service visits with technician assignment, inspection checklist, and status tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique visit ID (e.g., VISIT-6001)" },
+        "subscriptionId": { "type": "string", "description": "Linked AMC subscription ID" },
+        "customerId": { "type": "string", "description": "Customer ID" },
+        "customerName": { "type": "string", "description": "Customer name" },
+        "category": { "type": "string", "description": "Service category" },
+        "visitType": { "type": "string", "description": "Routine Service | Breakdown / Emergency | Preventive Checkup | Installation Audit" },
+        "scheduledDate": { "type": "string", "description": "Scheduled inspection date (YYYY-MM-DD)" },
+        "completedDate": { "type": "string", "description": "Completion timestamp" },
+        "technicianId": { "type": "string", "description": "Assigned technician ID" },
+        "technicianName": { "type": "string", "description": "Assigned technician name" },
+        "status": { "type": "string", "description": "Scheduled | Assigned | In Progress | Completed | Missed | Cancelled" },
+        "notes": { "type": "string", "description": "Inspection notes and symptoms" },
+        "technicianRemarks": { "type": "string", "description": "Technician job report" }
+      },
+      "required": ["id", "subscriptionId", "customerId", "customerName", "scheduledDate", "status"]
+    },
+    "notification_settings": {
+      "title": "NotificationSettings",
+      "description": "Global notification configuration, gateway providers, and message templates",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique settings ID ('global')" },
+        "masterEnabled": { "type": "boolean", "description": "Master switch for all notifications" },
+        "gatewayProvider": { "type": "string", "description": "Active gateway provider (SIMULATOR, TWILIO, GUPSHUP, FAST2SMS, MSG91, GENERIC_WEBHOOK)" },
+        "smsEnabled": { "type": "boolean", "description": "Global SMS channel flag" },
+        "whatsappEnabled": { "type": "boolean", "description": "Global WhatsApp channel flag" },
+        "updatedAt": { "type": "string", "description": "Last update ISO timestamp" },
+        "updatedBy": { "type": "string", "description": "Staff who updated the settings" }
+      },
+      "required": ["id", "masterEnabled", "gatewayProvider", "smsEnabled", "whatsappEnabled"]
+    },
+    "notification_logs": {
+      "title": "NotificationLog",
+      "description": "Historical log of outbound SMS and WhatsApp notifications dispatched",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique notification log ID" },
+        "eventId": { "type": "string", "description": "Trigger event or booking identifier" },
+        "eventType": { "type": "string", "description": "Event classification (e.g. ORDER_PLACED, TECHNICIAN_ASSIGNED)" },
+        "channel": { "type": "string", "description": "Dispatch channel (SMS or WHATSAPP)" },
+        "recipientPhone": { "type": "string", "description": "E.164 formatted phone number" },
+        "recipientName": { "type": "string", "description": "Recipient display name" },
+        "message": { "type": "string", "description": "Final rendered text dispatched" },
+        "status": { "type": "string", "description": "Delivery status (Delivered, Sent, Failed, Skipped)" },
+        "provider": { "type": "string", "description": "Gateway provider used" },
+        "retryCount": { "type": "number", "description": "Number of retry attempts" },
+        "createdAt": { "type": "string", "description": "Timestamp of initial dispatch attempt" }
+      },
+      "required": ["id", "eventId", "eventType", "channel", "recipientPhone", "recipientName", "message", "status", "provider", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": "products",
+      "description": "Hardware products catalog with real-time sync to Android Customer App"
+    },
+    "/services/{serviceId}": {
+      "schema": "services",
+      "description": "Inspection and service rate card (25 standard check-ups) shared with Customer App"
+    },
+    "/categories/{categoryId}": {
+      "schema": "categories",
+      "description": "Service & product categories"
+    },
+    "/brands/{brandId}": {
+      "schema": "brands",
+      "description": "Hardware and automation partner brands"
+    },
+    "/orders/{orderId}": {
+      "schema": "orders",
+      "description": "Customer bookings and service orders"
+    },
+    "/customers/{customerId}": {
+      "schema": "customers",
+      "description": "Customer profiles and directory"
+    },
+    "/amc_plans/{planId}": {
+      "schema": "amc_plans",
+      "description": "Annual maintenance contract plans and rate card definitions"
+    },
+    "/amc_subscriptions/{subscriptionId}": {
+      "schema": "amc_subscriptions",
+      "description": "Customer AMC subscriptions and automated routine check schedule tracking"
+    },
+    "/amc_visits/{visitId}": {
+      "schema": "amc_visits",
+      "description": "AMC visit logs, technician dispatches, and checkup reports"
+    },
+    "/technicians/{technicianId}": {
+      "schema": "technicians",
+      "description": "Field technicians roster"
+    },
+    "/complaints/{complaintId}": {
+      "schema": "complaints",
+      "description": "Service diagnostic complaints"
+    },
+    "/payments/{paymentId}": {
+      "schema": "payments",
+      "description": "Transaction and payment ledger"
+    },
+    "/expenses/{expenseId}": {
+      "schema": "expenses",
+      "description": "Operating and material expenses logged by staff with receipt attachments"
+    },
+    "/suppliers/{supplierId}": {
+      "schema": "suppliers",
+      "description": "Suppliers and vendors directory"
+    },
+    "/purchases/{purchaseId}": {
+      "schema": "purchases",
+      "description": "Purchase orders and supplier bills with stock-in sync"
+    },
+    "/stock_transactions/{transactionId}": {
+      "schema": "stock_transactions",
+      "description": "Chronological inventory stock movement ledger and adjustments audit"
+    },
+    "/app_settings/{settingId}": {
+      "schema": "app_settings",
+      "description": "Global app settings and operational business rules"
+    },
+    "/admin_users/{adminId}": {
+      "schema": "admin_users",
+      "description": "Administrative users and staff authorization accounts"
+    },
+    "/audit_logs/{logId}": {
+      "schema": "audit_logs",
+      "description": "Operational audit log records"
+    },
+    "/admin_activity_logs/{activityId}": {
+      "schema": "admin_activity_logs",
+      "description": "Admin login and session activity records"
+    },
+    "/notification_settings/{settingId}": {
+      "schema": "notification_settings",
+      "description": "Global notification rules, gateway providers, and message templates"
+    },
+    "/notification_logs/{logId}": {
+      "schema": "notification_logs",
+      "description": "Outbound communication history and delivery status ledger"
+    }
+  }
+}

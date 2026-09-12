@@ -1,0 +1,185 @@
+import React, { useState } from 'react';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { AdminDataProvider, useAdminData } from './context/AdminDataContext';
+import { Sidebar } from './components/layout/Sidebar';
+import { Header } from './components/layout/Header';
+import { ToastContainer } from './components/common/ToastContainer';
+import { DashboardPage } from './components/pages/DashboardPage';
+import { ProductsPage } from './components/pages/ProductsPage';
+import { ServicesComplaintPage } from './components/pages/ServicesComplaintPage';
+import { OrdersPage } from './components/pages/OrdersPage';
+import { CustomersPage } from './components/pages/CustomersPage';
+import { PaymentsPage } from './components/pages/PaymentsPage';
+import { ExpensesPage } from './components/pages/ExpensesPage';
+import { InventoryPage } from './components/pages/InventoryPage';
+import { SuppliersPage } from './components/pages/SuppliersPage';
+import { PurchasesPage } from './components/pages/PurchasesPage';
+import { TechniciansPage } from './components/pages/TechniciansPage';
+import { NotificationsPage } from './components/pages/NotificationsPage';
+import { ReportsPage } from './components/pages/ReportsPage';
+import { SettingsPage } from './components/pages/SettingsPage';
+import { StaffManagementPage } from './components/pages/StaffManagementPage';
+import { AuditLogsPage } from './components/pages/AuditLogsPage';
+import { CustomerLedgerPage } from './components/pages/CustomerLedgerPage';
+import { AMCPage } from './components/pages/AMCPage';
+import { AndroidCustomerAppSimulator } from './components/mobile/AndroidCustomerAppSimulator';
+import { AccessDeniedGuard } from './components/common/AccessDeniedGuard';
+import { mapNavigationSectionToModule } from './utils/permissionUtils';
+
+const AdminPortalContent: React.FC = () => {
+  const { activeSection, setActiveSection } = useAdminData();
+  const { isSuperAdmin, hasPermission } = useAuth();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  // Quick Action Modal states triggered from Header buttons
+  const [isHeaderAddProductOpen, setIsHeaderAddProductOpen] = useState(false);
+  const [isHeaderNewOrderOpen, setIsHeaderNewOrderOpen] = useState(false);
+
+  const handleOpenAddProduct = () => {
+    setIsHeaderAddProductOpen(true);
+  };
+
+  const handleOpenNewOrder = () => {
+    setIsHeaderNewOrderOpen(true);
+  };
+
+  const renderActiveSection = () => {
+    const requiredModule = mapNavigationSectionToModule(activeSection);
+    
+    // Check permission guard
+    if (requiredModule && !hasPermission(requiredModule, 'view')) {
+      return (
+        <AccessDeniedGuard 
+          module={requiredModule} 
+          onNavigateHome={() => setActiveSection('Dashboard')} 
+        />
+      );
+    }
+
+    switch (activeSection) {
+      case 'Dashboard':
+        return (
+          <DashboardPage
+            onOpenCreateOrder={handleOpenNewOrder}
+            onOpenAddProduct={handleOpenAddProduct}
+          />
+        );
+      case 'Products':
+        return (
+          <ProductsPage
+            isAddModalOpenFromOutside={isHeaderAddProductOpen}
+            onCloseAddModalOutside={() => setIsHeaderAddProductOpen(false)}
+          />
+        );
+      case 'Inventory':
+      case 'inventory':
+        return (
+          <InventoryPage
+            onNavigateToPurchases={() => setActiveSection('Purchases')}
+          />
+        );
+      case 'Suppliers':
+      case 'suppliers':
+        return (
+          <SuppliersPage
+            onNavigateToPurchases={() => setActiveSection('Purchases')}
+          />
+        );
+      case 'Purchases':
+      case 'purchases':
+        return <PurchasesPage />;
+      case 'Services & Complaint':
+        return <ServicesComplaintPage />;
+      case 'AMC Subscriptions':
+      case 'AMC':
+      case 'Subscriptions':
+      case 'amc':
+      case 'amc_subscriptions':
+      case 'amc_plans':
+        return <AMCPage />;
+      case 'Orders':
+        return (
+          <OrdersPage
+            isCreateModalOpenFromOutside={isHeaderNewOrderOpen}
+            onCloseCreateModalOutside={() => setIsHeaderNewOrderOpen(false)}
+          />
+        );
+      case 'Customers':
+        return <CustomersPage />;
+      case 'Customer Ledger':
+      case 'customer_ledger':
+      case 'ledger':
+      case 'receivables':
+      case 'payables':
+        return <CustomerLedgerPage />;
+      case 'Payments':
+        return <PaymentsPage />;
+      case 'Expenses':
+      case 'expenses':
+        return <ExpensesPage />;
+      case 'Technicians':
+        return <TechniciansPage />;
+      case 'Notifications':
+      case 'notifications':
+        return <NotificationsPage />;
+      case 'Android App':
+      case 'android_app':
+        return <AndroidCustomerAppSimulator isStandalone={true} />;
+      case 'Reports':
+        return <ReportsPage />;
+      case 'Staff':
+        return <StaffManagementPage />;
+      case 'Audit Logs':
+        return <AuditLogsPage />;
+      case 'Settings':
+        return <SettingsPage />;
+      default:
+        return <DashboardPage />;
+    }
+  };
+
+  return (
+    <div className="flex h-screen bg-slate-100 text-slate-900 font-sans antialiased overflow-hidden">
+      {/* Navigation Sidebar */}
+      <Sidebar
+        collapsed={sidebarCollapsed}
+        setCollapsed={setSidebarCollapsed}
+      />
+
+      {/* Main Content Area */}
+      <div
+        className={`flex-1 flex flex-col min-w-0 h-screen overflow-hidden transition-all duration-300 ${
+          sidebarCollapsed ? 'ml-20' : 'ml-64'
+        }`}
+      >
+        {/* Top Header Bar */}
+        <Header
+          collapsed={sidebarCollapsed}
+          setCollapsed={setSidebarCollapsed}
+          onOpenCreateOrder={handleOpenNewOrder}
+          onOpenAddProduct={handleOpenAddProduct}
+        />
+
+        {/* Dynamic Scrollable Page Content */}
+        <main className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-100">
+          <div className="max-w-7xl mx-auto pb-12">
+            {renderActiveSection()}
+          </div>
+        </main>
+      </div>
+
+      {/* Toast Notification Container */}
+      <ToastContainer />
+    </div>
+  );
+};
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AdminDataProvider>
+        <AdminPortalContent />
+      </AdminDataProvider>
+    </AuthProvider>
+  );
+}

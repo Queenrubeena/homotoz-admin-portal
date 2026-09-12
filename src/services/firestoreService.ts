@@ -1,0 +1,2792 @@
+import { 
+  collection, 
+  doc, 
+  getDocs, 
+  getDoc, 
+  setDoc, 
+  updateDoc, 
+  deleteDoc, 
+  query, 
+  orderBy, 
+  where,
+  onSnapshot,
+  writeBatch,
+  deleteField,
+  Unsubscribe
+} from 'firebase/firestore';
+import { 
+  ref, 
+  uploadBytes, 
+  getDownloadURL,
+  uploadString,
+  deleteObject
+} from 'firebase/storage';
+import { db, storage, isFirebaseConfigured } from '../lib/firebase';
+import { 
+  Product, 
+  ServiceItem, 
+  Category,
+  Brand,
+  Order, 
+  Customer, 
+  CustomerActivity,
+  CustomerAccountStatus,
+  Technician,
+  TechnicianStatus,
+  OrderStatus,
+  ProductCategory,
+  Payment, 
+  Expense,
+  ExpenseCategory,
+  ExpensePaymentMode,
+  Supplier,
+  Purchase,
+  PurchaseItem,
+  StockTransaction,
+  StockTransactionType,
+  ServiceComplaintRequest,
+  CompanySettings,
+  AMCPlan,
+  AMCSubscription,
+  AMCVisit,
+  AMCSubscriptionStatus,
+  AMCVisitStatus,
+  AMCVisitType,
+  AMCPaymentStatus
+} from '../types';
+import { 
+  INITIAL_SETTINGS,
+  INITIAL_TECHNICIANS,
+  INITIAL_ORDERS
+} from '../data/mockData';
+import { RAW_PROTEQ_CCTV_MASTER_DEFINITIONS } from '../data/cctvCatalogPresets';
+import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../data/homeSecurityPresets';
+import { sanitizeFirestoreTimestamps, parseAnyDate } from '../utils/dateUtils';
+import { sanitizeForFirestore } from './adminManagementService';
+
+// Shared Firestore Collections
+export const COLLECTIONS = {
+  PRODUCTS: 'products',
+  SERVICES: 'services',
+  CATEGORIES: 'categories',
+  BRANDS: 'brands',
+  ORDERS: 'orders',
+  CUSTOMERS: 'customers',
+  CUSTOMER_ACTIVITY: 'customer_activity',
+  AMC_PLANS: 'amc_plans',
+  AMC_SUBSCRIPTIONS: 'amc_subscriptions',
+  AMC_VISITS: 'amc_visits',
+  TECHNICIANS: 'technicians',
+  COMPLAINTS: 'complaints',
+  PAYMENTS: 'payments',
+  EXPENSES: 'expenses',
+  SUPPLIERS: 'suppliers',
+  PURCHASES: 'purchases',
+  STOCK_TRANSACTIONS: 'stock_transactions',
+  APP_SETTINGS: 'app_settings',
+  SETTINGS: 'settings' // Alias for backward compatibility
+};
+
+// Initial Categories Seed Data
+export const INITIAL_CATEGORIES: Category[] = [
+  {
+    categoryId: 'cat-cctv',
+    name: 'CCTV',
+    icon: 'Camera',
+    description: 'High-definition IP, PTZ, Dome & Wireless Surveillance Cameras',
+    sortOrder: 1,
+    active: true
+  },
+  {
+    categoryId: 'cat-doorlock',
+    name: 'Door Lock',
+    icon: 'Lock',
+    description: 'Biometric, PIN, RFID & Smart WiFi Digital Door Locks',
+    sortOrder: 2,
+    active: true
+  },
+  {
+    categoryId: 'cat-security',
+    name: 'Home Security',
+    icon: 'Shield',
+    description: 'Video Door Phones, Alarm Panels, Motion Sensors & Intercoms',
+    sortOrder: 3,
+    active: true
+  },
+  {
+    categoryId: 'cat-automation',
+    name: 'Home Automation',
+    icon: 'Cpu',
+    description: 'Smart Touch Panels, Curtains, Lighting & Home Theater Control',
+    sortOrder: 4,
+    active: true
+  },
+  {
+    categoryId: 'cat-gate',
+    name: 'Motorized Gate',
+    icon: 'DoorOpen',
+    description: 'Automatic Sliding & Swing Gate Motors & Boom Barriers',
+    sortOrder: 5,
+    active: true
+  }
+];
+
+// ----------------------------------------------------
+// 1. PRODUCT NORMALIZATION & SERIALIZATION
+// ----------------------------------------------------
+
+export const formatProductToFirestore = (p: Partial<Product>): Record<string, any> => {
+  const now = new Date().toISOString();
+  const basePrice = Number(p.price ?? p.basePrice ?? 0);
+  const gstRate = Number(p.gstRate ?? p.gstPercent ?? 18);
+  const finalPrice = Number(p.finalPrice ?? Math.round(basePrice + (basePrice * gstRate) / 100));
+  const id = p.productId || p.id || `PRD-${Date.now()}`;
+  const categoryStr = p.category || p.categoryName || 'CCTV';
+
+  let categoryId = p.categoryId;
+  if (!categoryId) {
+    if (categoryStr === 'CCTV') categoryId = 'cat-cctv';
+    else if (categoryStr === 'Door Lock') categoryId = 'cat-doorlock';
+    else if (categoryStr === 'Home Security') categoryId = 'cat-security';
+    else if (categoryStr === 'Home Automation') categoryId = 'cat-automation';
+    else if (categoryStr === 'Motorized Gate') categoryId = 'cat-gate';
+    else categoryId = 'cat-general';
+  }
+
+  // Canonical productType & subCategory mapping
+  let canonicalProductType = (p.productType || p.cameraType || '').trim();
+  let canonicalSubCategory = (p.subCategory || p.productType || p.cameraType || '').trim();
+
+  // Deduce or preserve itemType
+  let rawItemType = (p.itemType || '').trim().toUpperCase();
+  if (!rawItemType && categoryStr === 'CCTV') {
+    const textToCheck = `${p.productName || ''} ${p.name || ''} ${p.model || ''} ${canonicalProductType} ${canonicalSubCategory} ${p.variant || ''}`.toUpperCase();
+    if (textToCheck.includes('DVR') || textToCheck.includes('NVR')) rawItemType = 'DVR_NVR';
+    else if (textToCheck.includes('HARD DISK') || textToCheck.includes('HDD') || textToCheck.includes('STORAGE') || textToCheck.includes('SURVEILLANCE HARD')) rawItemType = 'STORAGE';
+    else if (textToCheck.includes('SMPS') || textToCheck.includes('POWER SUPPLY') || textToCheck.includes('ADAPTER')) rawItemType = 'POWER_SUPPLY';
+    else if (textToCheck.includes('WIRE') || textToCheck.includes('CABLE') || textToCheck.includes('CAT6') || textToCheck.includes('3+1')) rawItemType = 'CABLE';
+    else if (textToCheck.includes('BNC') || textToCheck.includes('DC CONNECTOR') || textToCheck.includes('CONNECTOR')) rawItemType = 'CONNECTOR';
+    else if (textToCheck.includes('PVC') || textToCheck.includes('JUNCTION BOX') || textToCheck.includes('CAMERA BOX')) rawItemType = 'PVC_BOX';
+    else if (textToCheck.includes('RACK') || textToCheck.includes('2U') || textToCheck.includes('4U') || textToCheck.includes('6U')) rawItemType = 'RACK';
+    else if (textToCheck.includes('INSTALLATION') || textToCheck.includes('LABOR') || textToCheck.includes('FITTING')) rawItemType = 'INSTALLATION';
+    else rawItemType = 'CAMERA';
+  }
+
+  if (categoryStr === 'CCTV') {
+    if (rawItemType === 'CAMERA') {
+      const cctvType = (p.productType || p.subCategory || p.cameraType || '').trim();
+      canonicalProductType = cctvType;
+      canonicalSubCategory = cctvType;
+    } else {
+      if (!canonicalSubCategory) canonicalSubCategory = rawItemType;
+      if (!canonicalProductType) canonicalProductType = rawItemType;
+    }
+  } else {
+    if (!canonicalSubCategory) canonicalSubCategory = p.variant || 'General';
+    if (!canonicalProductType) canonicalProductType = canonicalSubCategory;
+  }
+
+  // Deduce or preserve unitType
+  let unitType = (p.unitType || '').trim();
+  if (!unitType) {
+    if (rawItemType === 'CABLE') unitType = 'Per Meter';
+    else if (rawItemType === 'INSTALLATION') unitType = 'Per Camera';
+    else if (rawItemType === 'DVR_NVR' || rawItemType === 'STORAGE' || rawItemType === 'POWER_SUPPLY' || rawItemType === 'RACK') unitType = 'Per Unit';
+    else unitType = 'Per Piece';
+  }
+
+  return {
+    id: id,
+    productId: id,
+    itemType: rawItemType || 'CAMERA',
+    categoryId: categoryId,
+    category: categoryStr,
+    categoryName: categoryStr,
+    productType: canonicalProductType,
+    subCategory: canonicalSubCategory,
+    cameraType: canonicalProductType,
+    resolution: p.resolution || '',
+    indoorOutdoor: p.indoorOutdoor || '',
+    cameraStyle: p.cameraStyle || '',
+    brandId: p.brandId || '',
+    brand: p.brand || '',
+    name: p.productName || p.name || 'Smart Device',
+    productName: p.productName || p.name || 'Smart Device',
+    model: p.model || id,
+    variant: p.variant || '',
+    description: p.description || '',
+    specification: p.specifications || p.specification || '',
+    specifications: p.specifications || p.specification || '',
+    price: basePrice,
+    basePrice: basePrice,
+    unitType: unitType,
+    gstRate: gstRate,
+    gstPercent: gstRate,
+    gstAmount: Math.round((basePrice * gstRate) / 100),
+    finalPrice: finalPrice,
+    finalCustomerPrice: Number(p.finalCustomerPrice ?? finalPrice),
+    imageUrl: p.imageUrl || '',
+    hasMissingImage: !p.imageUrl || p.imageUrl.trim() === '' || p.imageUrl.includes('placeholder') || p.imageUrl.includes('missing'),
+    active: p.active !== undefined ? p.active : (p.isActive !== undefined ? p.isActive : true),
+    isActive: p.active !== undefined ? p.active : (p.isActive !== undefined ? p.isActive : true),
+    sortOrder: p.sortOrder ?? 0,
+    stock: p.stock !== undefined ? Number(p.stock) : (p.currentStock !== undefined ? Number(p.currentStock) : 15),
+    currentStock: p.stock !== undefined ? Number(p.stock) : (p.currentStock !== undefined ? Number(p.currentStock) : 15),
+    minStockLevel: Number(p.minStockLevel ?? 5),
+    purchasePrice: p.purchasePrice !== undefined ? Number(p.purchasePrice) : Math.round(basePrice * 0.7),
+    sellingPrice: p.sellingPrice !== undefined ? Number(p.sellingPrice) : finalPrice,
+    sku: p.sku || p.model || id,
+    serialNumbers: Array.isArray(p.serialNumbers) ? p.serialNumbers : [],
+    stockStatus: p.stockStatus || (
+      (p.stock ?? p.currentStock ?? 15) <= 0 ? 'Out of Stock' :
+      (p.stock ?? p.currentStock ?? 15) <= (p.minStockLevel ?? 5) ? 'Low Stock' : 'In Stock'
+    ),
+    createdAt: p.createdAt || now,
+    updatedAt: now
+  };
+};
+
+export const normalizeProductFromFirestore = (docData: any, docId: string): Product => {
+  const id = docData.productId || docId;
+  const basePrice = Number(docData.price ?? docData.basePrice ?? 0);
+  const gstRate = Number(docData.gstRate ?? docData.gstPercent ?? 18);
+  const finalPrice = Number(docData.finalPrice ?? Math.round(basePrice + (basePrice * gstRate) / 100));
+  const active = docData.active !== undefined ? docData.active : (docData.isActive !== undefined ? docData.isActive : true);
+  const category = docData.category || docData.categoryName || 'CCTV';
+
+  const rawProductType = typeof docData.productType === 'string' ? docData.productType.trim() : '';
+  const rawSubCategory = typeof docData.subCategory === 'string' ? docData.subCategory.trim() : '';
+
+  let productType = rawProductType;
+  let subCategory = rawSubCategory;
+
+  // If productType is missing but subCategory matches one of the canonical 4 types
+  if (!productType && (rawSubCategory === 'HD Camera' || rawSubCategory === 'IP Camera' || rawSubCategory === 'WiFi Camera' || rawSubCategory === 'PTZ Camera')) {
+    productType = rawSubCategory;
+  }
+
+  // Deduce itemType if missing
+  let itemType = docData.itemType ? String(docData.itemType).trim().toUpperCase() : '';
+  if (!itemType && category === 'CCTV') {
+    const textToCheck = `${docData.productName || ''} ${docData.name || ''} ${docData.model || ''} ${productType} ${subCategory} ${docData.variant || ''}`.toUpperCase();
+    if (textToCheck.includes('DVR') || textToCheck.includes('NVR')) itemType = 'DVR_NVR';
+    else if (textToCheck.includes('HARD DISK') || textToCheck.includes('HDD') || textToCheck.includes('STORAGE') || textToCheck.includes('SURVEILLANCE HARD')) itemType = 'STORAGE';
+    else if (textToCheck.includes('SMPS') || textToCheck.includes('POWER SUPPLY') || textToCheck.includes('ADAPTER')) itemType = 'POWER_SUPPLY';
+    else if (textToCheck.includes('WIRE') || textToCheck.includes('CABLE') || textToCheck.includes('CAT6') || textToCheck.includes('3+1')) itemType = 'CABLE';
+    else if (textToCheck.includes('BNC') || textToCheck.includes('DC CONNECTOR') || textToCheck.includes('CONNECTOR')) itemType = 'CONNECTOR';
+    else if (textToCheck.includes('PVC') || textToCheck.includes('JUNCTION BOX') || textToCheck.includes('CAMERA BOX')) itemType = 'PVC_BOX';
+    else if (textToCheck.includes('RACK') || textToCheck.includes('2U') || textToCheck.includes('4U') || textToCheck.includes('6U')) itemType = 'RACK';
+    else if (textToCheck.includes('INSTALLATION') || textToCheck.includes('LABOR') || textToCheck.includes('FITTING')) itemType = 'INSTALLATION';
+    else itemType = 'CAMERA';
+  }
+
+  // Deduce unitType if missing
+  let unitType = docData.unitType ? String(docData.unitType).trim() : '';
+  if (!unitType) {
+    if (itemType === 'CABLE') unitType = 'Per Meter';
+    else if (itemType === 'INSTALLATION') unitType = 'Per Camera';
+    else if (itemType === 'DVR_NVR' || itemType === 'STORAGE' || itemType === 'POWER_SUPPLY' || itemType === 'RACK') unitType = 'Per Unit';
+    else unitType = 'Per Piece';
+  }
+
+  const rawStock = docData.stock !== undefined ? Number(docData.stock) : (docData.currentStock !== undefined ? Number(docData.currentStock) : 15);
+  const stock = isNaN(rawStock) ? 0 : rawStock;
+  const minStockLevel = Number(docData.minStockLevel ?? 5);
+  const purchasePrice = docData.purchasePrice !== undefined ? Number(docData.purchasePrice) : Math.round(basePrice * 0.7);
+  const sellingPrice = docData.sellingPrice !== undefined ? Number(docData.sellingPrice) : finalPrice;
+  const sku = docData.sku || docData.model || id;
+
+  let stockStatus: 'In Stock' | 'Low Stock' | 'Out of Stock' = docData.stockStatus;
+  if (!stockStatus) {
+    if (stock <= 0) stockStatus = 'Out of Stock';
+    else if (stock <= minStockLevel) stockStatus = 'Low Stock';
+    else stockStatus = 'In Stock';
+  }
+
+  return {
+    id: id,
+    productId: id,
+    itemType: itemType || 'CAMERA',
+    category: category,
+    categoryName: category,
+    categoryId: docData.categoryId || `cat-${String(category).toLowerCase().replace(/\s+/g, '')}`,
+    productType: productType || '',
+    subCategory: subCategory || '',
+    cameraType: productType || subCategory || '',
+    resolution: docData.resolution || '',
+    indoorOutdoor: docData.indoorOutdoor || '',
+    cameraStyle: docData.cameraStyle || '',
+    brandId: docData.brandId || '',
+    brand: docData.brand || docData.brandName || '',
+    name: docData.productName || docData.name || 'Smart Device',
+    productName: docData.productName || docData.name || 'Smart Device',
+    model: docData.model || id,
+    variant: docData.variant || '',
+    specification: docData.specifications || docData.specification || '',
+    specifications: docData.specifications || docData.specification || '',
+    price: basePrice,
+    basePrice: basePrice,
+    unitType: unitType,
+    gstRate: gstRate,
+    gstPercent: gstRate,
+    gstAmount: Number(docData.gstAmount ?? Math.round((basePrice * gstRate) / 100)),
+    finalPrice: finalPrice,
+    finalCustomerPrice: Number(docData.finalCustomerPrice ?? finalPrice),
+    imageUrl: docData.imageUrl || '',
+    hasMissingImage: !docData.imageUrl || String(docData.imageUrl).trim() === '' || String(docData.imageUrl).includes('placeholder'),
+    description: docData.description || '',
+    active: active,
+    isActive: active,
+    sortOrder: docData.sortOrder ?? 0,
+    stock: stock,
+    currentStock: stock,
+    minStockLevel: minStockLevel,
+    purchasePrice: purchasePrice,
+    sellingPrice: sellingPrice,
+    sku: sku,
+    serialNumbers: Array.isArray(docData.serialNumbers) ? docData.serialNumbers : [],
+    stockStatus: stockStatus,
+    createdAt: docData.createdAt || new Date().toISOString(),
+    updatedAt: docData.updatedAt || docData.createdAt || new Date().toISOString()
+  };
+};
+
+// ----------------------------------------------------
+// 2. SERVICES NORMALIZATION & SERIALIZATION
+// ----------------------------------------------------
+
+export const formatServiceToFirestore = (s: Partial<ServiceItem>): Record<string, any> => {
+  const now = new Date().toISOString();
+  const base = Number(s.basePrice ?? s.pricePerUnit ?? s.servicePrice ?? s.price ?? 0);
+  const gst = Number(s.gstRate ?? s.gstPercent ?? 18);
+  const gstAmount = Math.round((base * gst) / 100);
+  const final = Number(s.finalCustomerPrice ?? s.finalPrice ?? Math.round(base + gstAmount));
+  const id = s.serviceId || s.id || `SRV-${Date.now()}`;
+  const categoryStr = s.category || s.categoryName || 'CCTV';
+
+  let categoryId = s.categoryId;
+  if (!categoryId) {
+    if (categoryStr === 'CCTV') categoryId = 'cat-cctv';
+    else if (categoryStr === 'Door Lock') categoryId = 'cat-doorlock';
+    else if (categoryStr === 'Home Security') categoryId = 'cat-security';
+    else if (categoryStr === 'Home Automation') categoryId = 'cat-automation';
+    else if (categoryStr === 'Motorized Gate') categoryId = 'cat-gate';
+    else categoryId = 'cat-general';
+  }
+
+  const brandName = (s.brand || 'Universal').trim();
+  const brandId = s.brandId || (brandName ? `brand-${brandName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : 'brand-universal');
+  const variant = (s.variant || 'Standard Check-up').trim();
+  const imageUrl = (s.imageUrl || '').trim();
+
+  return {
+    serviceId: id,
+    id: id,
+    categoryId: categoryId,
+    category: categoryStr,
+    categoryName: categoryStr,
+    brand: brandName,
+    brandId: brandId,
+    variant: variant,
+    variants: Array.isArray(s.variants) && s.variants.length > 0 ? s.variants : [variant],
+    serviceName: s.serviceName || s.name || 'Service Check-Up',
+    name: s.serviceName || s.name || 'Service Check-Up',
+    unitType: s.unitType || 'Per Visit',
+    basePrice: base,
+    pricePerUnit: base,
+    servicePrice: base,
+    price: base,
+    gstRate: gst,
+    gstPercent: gst,
+    gstAmount: gstAmount,
+    finalPrice: final,
+    finalCustomerPrice: final,
+    imageUrl: imageUrl,
+    hasMissingImage: !imageUrl || imageUrl.includes('placeholder') || imageUrl.includes('missing'),
+    description: s.description || 'Technician inspection and check-up charge only.',
+    active: s.active !== undefined ? s.active : (s.isActive !== undefined ? s.isActive : true),
+    isActive: s.active !== undefined ? s.active : (s.isActive !== undefined ? s.isActive : true),
+    estimatedDuration: s.estimatedDuration || '30 - 45 mins',
+    isComplaintService: s.isComplaintService ?? true,
+    createdAt: s.createdAt || now,
+    updatedAt: now
+  };
+};
+
+export const normalizeServiceFromFirestore = (docData: any, docId: string): ServiceItem => {
+  const id = docData.serviceId || docData.id || docId;
+  const base = Number(docData.basePrice ?? docData.pricePerUnit ?? docData.servicePrice ?? docData.price ?? 0);
+  const gst = Number(docData.gstRate ?? docData.gstPercent ?? 18);
+  const gstAmount = Number(docData.gstAmount ?? Math.round((base * gst) / 100));
+  const final = Number(docData.finalCustomerPrice ?? docData.finalPrice ?? Math.round(base + gstAmount));
+  const active = docData.active !== undefined ? docData.active : (docData.isActive !== undefined ? docData.isActive : true);
+  const brand = docData.brand || 'Universal';
+  const brandId = docData.brandId || `brand-${brand.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const variant = docData.variant || 'Standard Check-up';
+  const imageUrl = docData.imageUrl || '';
+
+  return {
+    id: id,
+    serviceId: id,
+    category: docData.category || docData.categoryName || 'CCTV',
+    categoryName: docData.category || docData.categoryName || 'CCTV',
+    categoryId: docData.categoryId || `cat-${String(docData.category).toLowerCase().replace(/\s+/g, '')}`,
+    brand: brand,
+    brandId: brandId,
+    variant: variant,
+    variants: Array.isArray(docData.variants) ? docData.variants : [variant],
+    serviceName: docData.serviceName || docData.name || 'Service Check-Up',
+    name: docData.serviceName || docData.name || 'Service Check-Up',
+    unitType: docData.unitType || 'Per Visit',
+    basePrice: base,
+    pricePerUnit: base,
+    servicePrice: base,
+    price: base,
+    gstRate: gst,
+    gstPercent: gst,
+    gstAmount: gstAmount,
+    finalPrice: final,
+    finalCustomerPrice: final,
+    imageUrl: imageUrl,
+    hasMissingImage: !imageUrl || imageUrl.includes('placeholder') || imageUrl.includes('missing'),
+    description: docData.description || 'Technician inspection and check-up charge only.',
+    active: active,
+    isActive: active,
+    estimatedDuration: docData.estimatedDuration || '30 - 45 mins',
+    isComplaintService: docData.isComplaintService ?? true,
+    createdAt: docData.createdAt || new Date().toISOString(),
+    updatedAt: docData.updatedAt || docData.createdAt || new Date().toISOString()
+  };
+};
+
+// ----------------------------------------------------
+// 2.1 CUSTOMERS & CUSTOMER ACTIVITY NORMALIZATION
+// ----------------------------------------------------
+
+export function parseFirestoreTimestamp(val: any): string {
+  if (val === null || val === undefined || val === '') return '';
+  const d = parseAnyDate(val);
+  if (d) return d.toISOString();
+  return typeof val === 'string' ? val : '';
+}
+
+export function normalizeCustomerFromFirestore(docData: any, docId: string): Customer {
+  const canonicalId = (docData?.uid || docData?.userId || docData?.id || docId || '').trim();
+  const rawPhone = String(docData?.phoneNumber || docData?.phone || '').trim();
+  const rawName = String(docData?.fullName || docData?.name || docData?.displayName || '').trim();
+  const displayName = rawName || (rawPhone ? `Customer (${rawPhone})` : `Customer ${canonicalId.slice(0, 8)}`);
+
+  const rawStatus = String(docData?.accountStatus || docData?.status || 'Active').trim();
+  let normalizedStatus: CustomerAccountStatus = 'Active';
+  if (rawStatus.toUpperCase() === 'BLOCKED') {
+    normalizedStatus = 'Blocked';
+  } else if (rawStatus.toUpperCase() === 'INACTIVE' || rawStatus === 'false') {
+    normalizedStatus = 'Inactive';
+  } else {
+    normalizedStatus = 'Active';
+  }
+
+  const createdAt = parseFirestoreTimestamp(docData?.createdAt || docData?.registeredDate || docData?.joinedDate) || new Date().toISOString();
+  const updatedAt = parseFirestoreTimestamp(docData?.updatedAt) || createdAt;
+  const lastLoginAt = parseFirestoreTimestamp(docData?.lastLoginAt);
+  const lastActiveAt = parseFirestoreTimestamp(docData?.lastActiveAt) || lastLoginAt;
+
+  // Extract address info
+  const primaryAddress = String(docData?.address || docData?.serviceAddress || docData?.fullAddress || '').trim();
+  const city = String(docData?.city || '').trim();
+  const state = String(docData?.state || '').trim();
+  const pincode = String(docData?.pincode || docData?.pinCode || docData?.postalCode || '').trim();
+
+  // Normalize addresses array if available
+  let addresses = Array.isArray(docData?.addresses) ? docData.addresses : [];
+  if (addresses.length === 0 && primaryAddress) {
+    addresses = [{
+      id: 'addr-primary',
+      address: primaryAddress,
+      city: city || 'Bengaluru',
+      state: state || 'Karnataka',
+      pincode: pincode,
+      type: 'Primary',
+      isDefault: true
+    }];
+  }
+
+  return {
+    id: canonicalId,
+    uid: canonicalId,
+    userId: canonicalId,
+    name: displayName,
+    fullName: rawName,
+    phone: rawPhone,
+    phoneNumber: rawPhone,
+    email: String(docData?.email || '').trim(),
+    address: primaryAddress,
+    city: city || (primaryAddress ? 'Bengaluru' : ''),
+    state: state || (primaryAddress ? 'Karnataka' : ''),
+    pincode: pincode,
+    addresses: addresses,
+    totalOrders: Number(docData?.totalOrders || docData?.ordersCount || 0),
+    totalSpent: Number(docData?.totalSpent || docData?.lifetimeSpend || 0),
+    status: normalizedStatus,
+    accountStatus: normalizedStatus,
+    registeredDate: createdAt,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    lastLoginAt: lastLoginAt,
+    lastActiveAt: lastActiveAt,
+    appVersion: String(docData?.appVersion || docData?.version || '').trim(),
+    devicePlatform: (docData?.devicePlatform || docData?.platform || 'Android') as any,
+    loginRegion: String(docData?.loginRegion || docData?.coarseLocation || docData?.lastLoginCity || '').trim(),
+    isOtpAuthenticated: docData?.isOtpAuthenticated !== undefined ? Boolean(docData.isOtpAuthenticated) : Boolean(canonicalId || rawPhone),
+    notes: String(docData?.notes || '').trim()
+  };
+}
+
+export function normalizeCustomerActivityFromFirestore(docData: any, docId: string): CustomerActivity {
+  const timestamp = parseFirestoreTimestamp(docData?.timestamp || docData?.createdAt) || new Date().toISOString();
+  const eventType = docData?.activityType || docData?.eventType || 'LOGIN_SUCCESS';
+
+  return {
+    id: docId,
+    activityId: docId,
+    customerId: String(docData?.customerId || docData?.uid || docData?.userId || '').trim(),
+    customerPhone: String(docData?.customerPhone || docData?.phoneNumber || docData?.phone || '').trim(),
+    customerName: String(docData?.customerName || docData?.fullName || docData?.name || '').trim(),
+    activityType: eventType,
+    eventType: eventType,
+    description: String(docData?.description || '').trim(),
+    timestamp: timestamp,
+    createdAt: timestamp,
+    appVersion: String(docData?.appVersion || '').trim(),
+    devicePlatform: String(docData?.devicePlatform || docData?.platform || '').trim(),
+    relatedOrderId: String(docData?.relatedOrderId || docData?.orderId || '').trim(),
+    metadata: typeof docData?.metadata === 'object' && docData?.metadata !== null ? docData.metadata : {}
+  };
+}
+
+export function normalizeOrderFromFirestore(docData: any, docId: string): Order {
+  const id = (docData?.id || docId || '').trim();
+  const rawHistory = Array.isArray(docData?.history) ? docData.history : [];
+  const normalizedHistory = rawHistory.map((h: any) => ({
+    timestamp: parseFirestoreTimestamp(h?.timestamp) || (typeof h?.timestamp === 'string' ? h.timestamp : new Date().toISOString()),
+    action: String(h?.action || ''),
+    actor: String(h?.actor || 'System')
+  }));
+
+  const rawItems = Array.isArray(docData?.items) ? docData.items : [];
+  const normalizedItems = rawItems.map((item: any) => ({
+    name: String(item?.name || 'Service Item'),
+    quantity: Number(item?.quantity || 1),
+    price: Number(item?.price || 0)
+  }));
+
+  const totalAmount = Number(docData?.totalAmount || 0);
+  const advancePaid = Number(docData?.advancePaid ?? docData?.totalReceived ?? 0);
+  const balanceAmount = Number(docData?.balanceAmount ?? docData?.remainingDue ?? Math.max(0, totalAmount - advancePaid));
+
+  return sanitizeFirestoreTimestamps<Order>({
+    id,
+    customerId: docData?.customerId || docData?.userId || undefined,
+    userId: docData?.userId || docData?.customerId || undefined,
+    customerName: String(docData?.customerName || docData?.name || 'Valued Customer'),
+    customerPhone: String(docData?.customerPhone || docData?.phone || ''),
+    customerEmail: String(docData?.customerEmail || docData?.email || ''),
+    customerAddress: docData?.customerAddress || docData?.serviceAddress || docData?.address || '',
+    serviceAddress: docData?.serviceAddress || docData?.customerAddress || docData?.address || '',
+    category: (docData?.category || 'CCTV') as ProductCategory,
+    serviceName: String(docData?.serviceName || 'Smart Security Installation & Service'),
+    items: normalizedItems,
+    itemSummary: docData?.itemSummary || (normalizedItems.length ? normalizedItems.map((i: any) => `${i.quantity}x ${i.name}`).join(', ') : 'Smart Security System Service'),
+    totalAmount,
+    finalAmount: docData?.finalAmount !== undefined ? Number(docData.finalAmount) : totalAmount,
+    advancePaid,
+    balanceAmount,
+    cashReceived: Number(docData?.cashReceived || 0),
+    onlineReceived: Number(docData?.onlineReceived || 0),
+    totalReceived: Number(docData?.totalReceived ?? advancePaid),
+    remainingDue: Number(docData?.remainingDue ?? balanceAmount),
+    bookingDate: parseFirestoreTimestamp(docData?.bookingDate) || String(docData?.bookingDate || new Date().toISOString().split('T')[0]),
+    preferredSlot: String(docData?.preferredSlot || '10:00 AM - 01:00 PM'),
+    technicianId: docData?.technicianId || undefined,
+    technicianName: docData?.technicianName || undefined,
+    technicianPhone: docData?.technicianPhone || undefined,
+    technicianPhotoUrl: docData?.technicianPhotoUrl || docData?.technicianAvatarUrl || undefined,
+    technicianAssignedAt: parseFirestoreTimestamp(docData?.technicianAssignedAt) || docData?.technicianAssignedAt || undefined,
+    status: (docData?.status || 'Pending') as OrderStatus,
+    paymentStatus: (docData?.paymentStatus || 'Pending') as any,
+    paymentMethod: (docData?.paymentMethod || 'Cash on Service') as any,
+    notes: docData?.notes || '',
+    history: normalizedHistory
+  });
+}
+
+export function normalizeTechnicianFromFirestore(docData: any, docId: string): Technician {
+  const id = (docData?.id || docId || '').trim();
+  const rawSpecialization = docData?.specialization;
+  let normalizedSpecs: ProductCategory[] = ['CCTV'];
+  if (Array.isArray(rawSpecialization)) {
+    normalizedSpecs = rawSpecialization.filter(Boolean);
+  } else if (typeof rawSpecialization === 'string' && rawSpecialization.trim()) {
+    normalizedSpecs = [rawSpecialization.trim() as ProductCategory];
+  }
+  if (normalizedSpecs.length === 0) normalizedSpecs = ['CCTV'];
+
+  return sanitizeFirestoreTimestamps<Technician>({
+    id,
+    name: String(docData?.name || 'Technician').trim(),
+    phone: String(docData?.phone || '').trim(),
+    email: String(docData?.email || '').trim(),
+    specialization: normalizedSpecs,
+    experienceYears: Number(docData?.experienceYears || 1),
+    assignedOrdersCount: Number(docData?.assignedOrdersCount || 0),
+    currentStatus: (docData?.currentStatus || 'Available') as TechnicianStatus,
+    isActive: docData?.isActive !== undefined ? Boolean(docData.isActive) : true,
+    rating: Number(docData?.rating || 5.0),
+    completedJobsCount: Number(docData?.completedJobsCount || 0),
+    joiningDate: parseFirestoreTimestamp(docData?.joiningDate) || String(docData?.joiningDate || new Date().toISOString().split('T')[0]),
+    currentLocation: docData?.currentLocation || '',
+    serviceArea: docData?.serviceArea || '',
+    photoUrl: docData?.photoUrl || docData?.avatarUrl || '',
+    avatarUrl: docData?.avatarUrl || docData?.photoUrl || '',
+    availability: docData?.availability || 'Full-Time',
+    currentAssignedOrderId: docData?.currentAssignedOrderId || undefined,
+    lastActiveAt: parseFirestoreTimestamp(docData?.lastActiveAt) || undefined,
+    emergencyPhone: docData?.emergencyPhone || '',
+    address: docData?.address || '',
+    idProofNumber: docData?.idProofNumber || '',
+    notes: docData?.notes || '',
+    createdAt: parseFirestoreTimestamp(docData?.createdAt) || undefined,
+    updatedAt: parseFirestoreTimestamp(docData?.updatedAt) || undefined
+  });
+}
+
+export function normalizeExpenseFromFirestore(docData: any, docId: string): Expense {
+  const clean = sanitizeFirestoreTimestamps<any>(docData || {});
+  const id = (docId || clean.id || clean.expenseId || `EXP-${Date.now()}`).trim();
+  const rawAmt = Number(clean.amount ?? 0);
+  const amount = isNaN(rawAmt) ? 0 : Math.max(0, rawAmt);
+  const date = clean.date || (clean.createdAt ? String(clean.createdAt).split('T')[0] : new Date().toISOString().split('T')[0]);
+
+  return {
+    id,
+    expenseId: id,
+    date,
+    category: clean.category || 'Miscellaneous',
+    amount,
+    paymentMode: clean.paymentMode || 'Cash',
+    description: clean.description || '',
+    vendorPayee: clean.vendorPayee || clean.vendor || clean.payee || '',
+    receiptUrl: clean.receiptUrl || clean.receipt || '',
+    receiptFileName: clean.receiptFileName || '',
+    createdByUid: clean.createdByUid || '',
+    createdByName: clean.createdByName || '',
+    createdByEmail: clean.createdByEmail || '',
+    createdAt: clean.createdAt || new Date().toISOString(),
+    updatedAt: clean.updatedAt || clean.createdAt || new Date().toISOString(),
+    updatedByUid: clean.updatedByUid || undefined,
+    updatedByName: clean.updatedByName || undefined,
+    notes: clean.notes || '',
+    referenceNumber: clean.referenceNumber || clean.invoiceNumber || ''
+  };
+}
+
+// ----------------------------------------------------
+// 3. FIREBASE CLOUD STORAGE IMAGE PIPELINE
+// ----------------------------------------------------
+
+export interface CompressedImageResult {
+  blob: Blob;
+  dataUrl: string;
+  size: number;
+  mimeType: string;
+}
+
+export type StorageProgressStep = 'compressing' | 'uploading' | 'upload_complete';
+
+/**
+ * Parses and formats Firebase Storage error codes into user-actionable descriptions.
+ */
+export function formatFirebaseStorageError(error: any, bucketName: string, path: string): string {
+  const code = error?.code || '';
+  const status = error?.status_ || error?.statusCode || 0;
+  const rawMsg = error?.message || String(error);
+
+  if (code === 'storage/unauthorized' || status === 403) {
+    return `[Firebase Storage Error (storage/unauthorized)]: Access denied to bucket "${bucketName}". Ensure you are signed in with an active Admin role.`;
+  }
+  if (code === 'storage/bucket-not-found' || status === 404 || rawMsg.includes('404') || rawMsg.includes('Not Found')) {
+    return `[Firebase Storage Error (storage/unknown HTTP 404)]: Storage bucket "${bucketName}" was not found or has not been initialized in the Firebase project. Verify Cloud Storage is enabled in the Firebase Console.`;
+  }
+  if (code === 'storage/retry-limit-exceeded') {
+    return `[Firebase Storage Error (storage/retry-limit-exceeded)]: Network retry limit exceeded while uploading to "${bucketName}". Check your internet connection and CORS settings.`;
+  }
+  if (code === 'storage/object-not-found') {
+    return `[Firebase Storage Error (storage/object-not-found)]: Target storage object was not found at path "${path}".`;
+  }
+  if (code === 'storage/invalid-argument') {
+    return `[Firebase Storage Error (storage/invalid-argument)]: Invalid storage path or null reference passed to ref("${path}").`;
+  }
+  if (code === 'storage/canceled') {
+    return `[Firebase Storage Error (storage/canceled)]: Upload operation was canceled by the client.`;
+  }
+  if (rawMsg.includes('TIMEOUT')) {
+    return `[Firebase Storage Error (TIMEOUT)]: Storage upload timed out after 15 seconds while uploading to "${bucketName}/${path}".`;
+  }
+
+  return `[Firebase Storage Error (${code || 'storage/unknown'})]: ${rawMsg}`;
+}
+
+/**
+ * Safely compresses image file or base64 data to web-optimized dimensions (<1200px)
+ * ensuring file size remains small (<100KB) and returns a validated Blob with supported MIME type.
+ * Includes a 5000ms safety timeout to prevent stalling on corrupted images.
+ */
+export async function compressImageFile(
+  fileOrBase64: File | Blob | string,
+  maxWidth = 1200,
+  maxHeight = 1200,
+  quality = 0.82
+): Promise<CompressedImageResult> {
+  return new Promise((resolve) => {
+    let resolved = false;
+    let objectUrlToRevoke: string | null = null;
+
+    const safeResolve = (res: CompressedImageResult) => {
+      if (resolved) return;
+      resolved = true;
+      clearTimeout(timer);
+      if (objectUrlToRevoke) {
+        try {
+          URL.revokeObjectURL(objectUrlToRevoke);
+        } catch {
+          // ignore
+        }
+      }
+      resolve(res);
+    };
+
+    const fallbackRaw = () => {
+      if (typeof fileOrBase64 === 'string') {
+        const rawBlob = new Blob([fileOrBase64], { type: 'image/jpeg' });
+        safeResolve({
+          blob: rawBlob,
+          dataUrl: fileOrBase64,
+          size: rawBlob.size,
+          mimeType: 'image/jpeg'
+        });
+      } else {
+        const rawBlob = fileOrBase64 as Blob;
+        const mimeType = rawBlob.type || 'image/jpeg';
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          safeResolve({
+            blob: rawBlob,
+            dataUrl: (reader.result as string) || '',
+            size: rawBlob.size || 0,
+            mimeType
+          });
+        };
+        reader.onerror = () => {
+          safeResolve({
+            blob: rawBlob,
+            dataUrl: '',
+            size: rawBlob.size || 0,
+            mimeType
+          });
+        };
+        try {
+          reader.readAsDataURL(rawBlob);
+        } catch {
+          safeResolve({
+            blob: rawBlob,
+            dataUrl: '',
+            size: rawBlob.size || 0,
+            mimeType
+          });
+        }
+      }
+    };
+
+    // Safety timeout: guaranteed resolution within 5000ms
+    const timer = setTimeout(() => {
+      if (!resolved) {
+        resolved = true;
+        fallbackRaw();
+      }
+    }, 5000);
+
+    try {
+      if (typeof window === 'undefined') {
+        fallbackRaw();
+        return;
+      }
+
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+
+      img.onload = () => {
+        try {
+          let width = img.naturalWidth || img.width;
+          let height = img.naturalHeight || img.height;
+
+          if (width <= 0 || height <= 0) {
+            fallbackRaw();
+            return;
+          }
+
+          if (width > maxWidth || height > maxHeight) {
+            if (width > height) {
+              height = Math.round((height * maxWidth) / width);
+              width = maxWidth;
+            } else {
+              width = Math.round((width * maxHeight) / height);
+              height = maxHeight;
+            }
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, width);
+          canvas.height = Math.max(1, height);
+          const ctx = canvas.getContext('2d');
+          
+          if (!ctx) {
+            fallbackRaw();
+            return;
+          }
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          canvas.toBlob(
+            (blob) => {
+              if (blob && blob.size > 0) {
+                safeResolve({
+                  blob,
+                  dataUrl,
+                  size: blob.size,
+                  mimeType: 'image/jpeg'
+                });
+              } else {
+                fallbackRaw();
+              }
+            },
+            'image/jpeg',
+            quality
+          );
+        } catch {
+          fallbackRaw();
+        }
+      };
+
+      img.onerror = () => {
+        fallbackRaw();
+      };
+
+      if (typeof fileOrBase64 === 'string') {
+        img.src = fileOrBase64;
+      } else {
+        objectUrlToRevoke = URL.createObjectURL(fileOrBase64);
+        img.src = objectUrlToRevoke;
+      }
+    } catch {
+      fallbackRaw();
+    }
+  });
+}
+
+/**
+ * Uploads an image file or base64 data string to Firebase Cloud Storage.
+ * Generates storage path: products/{productId}/{safeFileName} or {folderPath}/{cleanFileName}
+ * Returns public HTTPS download URL or throws formatted error with complete trace.
+ */
+export async function uploadImageToFirebaseStorage(
+  fileOrBase64: File | Blob | string,
+  folderPath: 'products' | 'services' | 'categories' | 'brands' | 'uploads',
+  customFileName?: string,
+  subFolderId?: string,
+  onStepProgress?: (step: StorageProgressStep) => void
+): Promise<string> {
+  const bucketName = storage.app.options.storageBucket || 'homotoz.firebasestorage.app';
+
+  // 1. Step: Compression
+  if (onStepProgress) onStepProgress('compressing');
+  console.log(`[HOMOTOZ Storage] Step 1/3: Compressing asset for folder "${folderPath}"...`);
+
+  const compressionResult = await compressImageFile(fileOrBase64);
+  const { blob: compressedBlob, size, mimeType } = compressionResult;
+
+  if (!compressedBlob || size <= 0) {
+    throw new Error('Image compression produced an empty or invalid image Blob.');
+  }
+
+  // Validate supported image MIME type
+  const validMimes = ['image/jpeg', 'image/png', 'image/webp'];
+  const effectiveMime = validMimes.includes(mimeType) ? mimeType : 'image/jpeg';
+
+  console.log(`[HOMOTOZ Storage] Compressed Blob ready: ${size} bytes, type: ${effectiveMime}`);
+
+  // 2. Build sanitized storage reference path (e.g. products/{productId}/{safeFileName})
+  const baseName = customFileName || `${folderPath}_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.jpg`;
+  const cleanFileName = baseName.replace(/[^a-zA-Z0-9._-]/g, '_');
+  
+  let fullUploadPath = '';
+  if (subFolderId && subFolderId.trim()) {
+    const cleanSubId = subFolderId.trim().replace(/[^a-zA-Z0-9._-]/g, '_');
+    fullUploadPath = `${folderPath}/${cleanSubId}/${cleanFileName}`;
+  } else {
+    fullUploadPath = `${folderPath}/${cleanFileName}`;
+  }
+
+  console.log(`[HOMOTOZ Storage] Step 2/3: Uploading to bucket: "${bucketName}", path: "${fullUploadPath}"`);
+  if (onStepProgress) onStepProgress('uploading');
+
+  const storageRef = ref(storage, fullUploadPath);
+  const metadata = {
+    contentType: effectiveMime,
+    customMetadata: {
+      uploadedAt: new Date().toISOString(),
+      app: 'HOMOTOZ Admin'
+    }
+  };
+
+  try {
+    // 3. Perform upload with 15-second timeout guard to prevent indefinite hanging
+    const uploadPromise = uploadBytes(storageRef, compressedBlob, metadata);
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      setTimeout(() => {
+        reject(new Error(`TIMEOUT_15S: Firebase Cloud Storage upload timed out after 15 seconds on path "${fullUploadPath}".`));
+      }, 15000);
+    });
+
+    const snapshot = await Promise.race([uploadPromise, timeoutPromise]);
+    console.log(`[HOMOTOZ Storage] Step 3/3: Upload successful to ref: "${snapshot.ref.fullPath}". Fetching download URL...`);
+
+    const downloadUrl = await getDownloadURL(snapshot.ref);
+    console.log(`[HOMOTOZ Storage] Public Download URL obtained: ${downloadUrl}`);
+
+    if (onStepProgress) onStepProgress('upload_complete');
+    return downloadUrl;
+  } catch (error: any) {
+    const formattedErrorMsg = formatFirebaseStorageError(error, bucketName, fullUploadPath);
+    console.error(`[HOMOTOZ Storage Error Trace]:`, {
+      code: error?.code,
+      status: error?.status_,
+      rawMessage: error?.message,
+      bucket: bucketName,
+      targetPath: fullUploadPath,
+      formatted: formattedErrorMsg
+    });
+
+    // Create rich error with properties preserved for UI display
+    const enrichedError: any = new Error(formattedErrorMsg);
+    enrichedError.code = error?.code || 'storage/unknown';
+    enrichedError.status_ = error?.status_ || 404;
+    enrichedError.storageBucket = bucketName;
+    enrichedError.uploadPath = fullUploadPath;
+    enrichedError.isStorageError = true;
+    enrichedError.fallbackDataUrl = compressionResult.dataUrl;
+
+    throw enrichedError;
+  }
+}
+
+/**
+ * Deletes an old image from Firebase Cloud Storage if replacing.
+ */
+export async function deleteImageFromFirebaseStorage(imageUrl: string): Promise<void> {
+  try {
+    if (!imageUrl || !imageUrl.includes('firebasestorage.googleapis.com')) return;
+    const imageRef = ref(storage, imageUrl);
+    await deleteObject(imageRef);
+  } catch (e) {
+    console.warn('Could not delete old storage asset (may have been moved or external):', e);
+  }
+}
+
+// ----------------------------------------------------
+// 4. REAL-TIME FIRESTORE SUBSCRIPTIONS (onSnapshot)
+// ----------------------------------------------------
+
+export function subscribeToBrands(
+  onData: (brands: Brand[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.BRANDS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => {
+        const data = d.data();
+        const categoryId = data.categoryId || (data.category ? `cat-${String(data.category).toLowerCase().replace(/\s+/g, '')}` : '');
+        return {
+          brandId: d.id,
+          name: data.name || '',
+          category: data.category || '',
+          categoryId: categoryId,
+          categoryIds: data.categoryIds || (categoryId ? [categoryId] : []),
+          active: data.active !== undefined ? data.active : true,
+          sortOrder: data.sortOrder ?? 0,
+          logoUrl: data.logoUrl || '',
+          createdAt: data.createdAt,
+          updatedAt: data.updatedAt
+        } as Brand;
+      });
+      items.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
+      onData(items);
+    },
+    (err) => {
+      console.warn('Brands onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeToProducts(
+  onData: (products: Product[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.PRODUCTS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => normalizeProductFromFirestore(d.data(), d.id));
+      onData(items);
+    },
+    (err) => {
+      console.warn('Products onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeToServices(
+  onData: (services: ServiceItem[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.SERVICES);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => normalizeServiceFromFirestore(d.data(), d.id));
+      onData(items);
+    },
+    (err) => {
+      console.warn('Services onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeToOrders(
+  onData: (orders: Order[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.ORDERS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => normalizeOrderFromFirestore(d.data(), d.id));
+      onData(items);
+    },
+    (err) => {
+      console.warn('Orders onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeToCustomers(
+  onData: (customers: Customer[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.CUSTOMERS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => sanitizeFirestoreTimestamps<Customer>(normalizeCustomerFromFirestore(d.data(), d.id)));
+      onData(items);
+    },
+    (err) => {
+      console.warn('Customers onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeToCustomerActivity(
+  onData: (activities: CustomerActivity[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.CUSTOMER_ACTIVITY);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => sanitizeFirestoreTimestamps<CustomerActivity>(normalizeCustomerActivityFromFirestore(d.data(), d.id)));
+      items.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+      onData(items);
+    },
+    (err) => {
+      console.warn('Customer Activity onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeToTechnicians(
+  onData: (technicians: Technician[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.TECHNICIANS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => normalizeTechnicianFromFirestore(d.data(), d.id));
+      onData(items);
+    },
+    (err) => {
+      console.warn('Technicians onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeToComplaints(
+  onData: (complaints: ServiceComplaintRequest[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.COMPLAINTS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => sanitizeFirestoreTimestamps<ServiceComplaintRequest>({ ...(d.data() as ServiceComplaintRequest), id: d.id }));
+      onData(items);
+    },
+    (err) => {
+      console.warn('Complaints onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeToPayments(
+  onData: (payments: Payment[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.PAYMENTS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => sanitizeFirestoreTimestamps<Payment>({ ...(d.data() as Payment), id: d.id }));
+      onData(items);
+    },
+    (err) => {
+      console.warn('Payments onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeToExpenses(
+  onData: (expenses: Expense[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.EXPENSES);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => normalizeExpenseFromFirestore(d.data(), d.id));
+      items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime() || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onData(items);
+    },
+    (err) => {
+      console.warn('Expenses onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeToSettings(
+  onData: (settings: CompanySettings) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const docRef = doc(db, COLLECTIONS.APP_SETTINGS, 'global');
+  return onSnapshot(
+    docRef,
+    (snapshot) => {
+      if (snapshot.exists()) {
+        onData(sanitizeFirestoreTimestamps<CompanySettings>({ ...INITIAL_SETTINGS, ...(snapshot.data() as CompanySettings) }));
+      } else {
+        onData(INITIAL_SETTINGS);
+      }
+    },
+    (err) => {
+      console.warn('Settings onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+// ----------------------------------------------------
+// 5. PRODUCT & SERVICE CRUD IN FIRESTORE
+// ----------------------------------------------------
+
+export async function fetchProductsFromFirestore(): Promise<Product[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.PRODUCTS);
+    const snap = await getDocs(colRef);
+    if (snap.empty) {
+      return [];
+    }
+    return snap.docs.map((d) => normalizeProductFromFirestore(d.data(), d.id));
+  } catch (error) {
+    console.error('Error fetching products:', error);
+    return [];
+  }
+}
+
+export async function saveProductToFirestore(product: Partial<Product>): Promise<Product> {
+  const formatted = formatProductToFirestore(product);
+  const docRef = doc(db, COLLECTIONS.PRODUCTS, formatted.productId);
+  await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+  return normalizeProductFromFirestore(formatted, formatted.productId);
+}
+
+export async function updateProductPriceAndGstInFirestore(
+  productId: string, 
+  price: number, 
+  gstRate: number
+): Promise<void> {
+  const gstAmount = Math.round((price * gstRate) / 100);
+  const finalPrice = Math.round(price + gstAmount);
+  const docRef = doc(db, COLLECTIONS.PRODUCTS, productId);
+  await updateDoc(docRef, {
+    price: price,
+    basePrice: price,
+    gstRate: gstRate,
+    gstPercent: gstRate,
+    gstAmount: gstAmount,
+    finalPrice: finalPrice,
+    finalCustomerPrice: finalPrice,
+    updatedAt: new Date().toISOString()
+  });
+}
+
+export async function updateProductImageInFirestore(productId: string, imageUrl: string): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.PRODUCTS, productId);
+  await updateDoc(docRef, {
+    imageUrl: imageUrl,
+    hasMissingImage: !imageUrl || imageUrl.includes('placeholder') || imageUrl.includes('missing'),
+    updatedAt: new Date().toISOString()
+  });
+}
+
+export async function toggleProductActiveInFirestore(productId: string, active: boolean): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.PRODUCTS, productId);
+  await updateDoc(docRef, {
+    active: active,
+    isActive: active,
+    updatedAt: new Date().toISOString()
+  });
+}
+
+export async function deleteProductFromFirestore(productId: string): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.PRODUCTS, productId);
+  await deleteDoc(docRef);
+}
+
+export async function fetchServicesFromFirestore(): Promise<ServiceItem[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.SERVICES);
+    const snap = await getDocs(colRef);
+    if (snap.empty) {
+      return [];
+    }
+    return snap.docs.map((d) => normalizeServiceFromFirestore(d.data(), d.id));
+  } catch (error) {
+    console.error('Error fetching services:', error);
+    return [];
+  }
+}
+
+export async function saveServiceToFirestore(service: Partial<ServiceItem>): Promise<ServiceItem> {
+  const formatted = formatServiceToFirestore(service);
+  const docRef = doc(db, COLLECTIONS.SERVICES, formatted.serviceId);
+  await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+  return normalizeServiceFromFirestore(formatted, formatted.serviceId);
+}
+
+export async function updateServicePriceInFirestore(serviceId: string, basePrice: number, gstRate: number): Promise<void> {
+  const gstAmount = Math.round((basePrice * gstRate) / 100);
+  const finalPrice = Math.round(basePrice + gstAmount);
+  const docRef = doc(db, COLLECTIONS.SERVICES, serviceId);
+  await updateDoc(docRef, {
+    basePrice: basePrice,
+    pricePerUnit: basePrice,
+    servicePrice: basePrice,
+    price: basePrice,
+    gstRate: gstRate,
+    gstPercent: gstRate,
+    gstAmount: gstAmount,
+    finalPrice: finalPrice,
+    finalCustomerPrice: finalPrice,
+    updatedAt: new Date().toISOString()
+  });
+}
+
+export async function updateServiceImageInFirestore(serviceId: string, imageUrl: string): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.SERVICES, serviceId);
+  await updateDoc(docRef, {
+    imageUrl: imageUrl,
+    hasMissingImage: !imageUrl || imageUrl.includes('placeholder') || imageUrl.includes('missing'),
+    updatedAt: new Date().toISOString()
+  });
+}
+
+export async function toggleServiceActiveInFirestore(serviceId: string, active: boolean): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.SERVICES, serviceId);
+  await updateDoc(docRef, {
+    active: active,
+    isActive: active,
+    updatedAt: new Date().toISOString()
+  });
+}
+
+export async function deleteServiceFromFirestore(serviceId: string): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.SERVICES, serviceId);
+  await deleteDoc(docRef);
+}
+
+// ----------------------------------------------------
+// 6. CATEGORIES & BRANDS CRUD
+// ----------------------------------------------------
+
+export async function fetchBrandsFromFirestore(): Promise<Brand[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.BRANDS);
+    const snap = await getDocs(colRef);
+    if (snap.empty) return [];
+    const items = snap.docs.map((d) => {
+      const data = d.data();
+      const categoryId = data.categoryId || (data.category ? `cat-${String(data.category).toLowerCase().replace(/\s+/g, '')}` : '');
+      return {
+        brandId: d.id,
+        name: data.name || '',
+        category: data.category || '',
+        categoryId: categoryId,
+        categoryIds: data.categoryIds || (categoryId ? [categoryId] : []),
+        active: data.active !== undefined ? data.active : true,
+        sortOrder: data.sortOrder ?? 0,
+        logoUrl: data.logoUrl || '',
+        createdAt: data.createdAt,
+        updatedAt: data.updatedAt
+      } as Brand;
+    });
+    items.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
+    return items;
+  } catch (e) {
+    console.error('Error fetching brands:', e);
+    return [];
+  }
+}
+
+export async function saveCategoryToFirestore(category: Category): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.CATEGORIES, category.categoryId);
+  await setDoc(docRef, sanitizeForFirestore(category), { merge: true });
+}
+
+export async function saveBrandToFirestore(brand: Partial<Brand>): Promise<Brand> {
+  const rawName = (brand.name || 'Brand').trim();
+  const slug = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const id = brand.brandId || `brand-${slug || Date.now()}`;
+  const now = new Date().toISOString();
+  const categoryStr = brand.category || 'CCTV';
+  const categoryId = brand.categoryId || `cat-${categoryStr.toLowerCase().replace(/\s+/g, '')}`;
+
+  const formatted: Brand = {
+    brandId: id,
+    name: rawName,
+    category: categoryStr,
+    categoryId: categoryId,
+    categoryIds: brand.categoryIds && brand.categoryIds.length > 0 ? brand.categoryIds : [categoryId],
+    active: brand.active !== undefined ? brand.active : true,
+    sortOrder: Number(brand.sortOrder ?? 0),
+    logoUrl: brand.logoUrl || '',
+    createdAt: brand.createdAt || now,
+    updatedAt: now
+  };
+
+  const docRef = doc(db, COLLECTIONS.BRANDS, id);
+  await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+  return formatted;
+}
+
+export async function toggleBrandActiveInFirestore(brandId: string, active: boolean): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.BRANDS, brandId);
+  await updateDoc(docRef, {
+    active: active,
+    updatedAt: new Date().toISOString()
+  });
+}
+
+export async function deleteBrandFromFirestore(brandId: string): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.BRANDS, brandId);
+  await deleteDoc(docRef);
+}
+
+// ----------------------------------------------------
+// 7. ORDERS, CUSTOMERS, TECHNICIANS, COMPLAINTS, PAYMENTS
+// ----------------------------------------------------
+
+export async function fetchOrdersFromFirestore(): Promise<Order[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.ORDERS);
+    const snap = await getDocs(colRef);
+    if (snap.empty) {
+      return [];
+    }
+    return snap.docs.map((d) => normalizeOrderFromFirestore(d.data(), d.id));
+  } catch (e) {
+    console.error('Error loading orders:', e);
+    return [];
+  }
+}
+
+export async function saveOrderToFirestore(order: Order): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.ORDERS, order.id);
+  const sanitized = sanitizeForFirestore(order);
+  const payload: any = { ...sanitized };
+
+  // Explicitly persist Firebase Auth UID ownership
+  if (order.customerId || order.userId) {
+    const authUid = String(order.customerId || order.userId).trim();
+    payload.customerId = authUid;
+    payload.userId = authUid;
+  }
+
+  // Explicitly manage all 5 technician fields on Firestore order document
+  if (order.technicianId && order.technicianId.trim() !== '') {
+    payload.technicianId = order.technicianId.trim();
+    payload.technicianName = order.technicianName || 'Technician';
+    payload.technicianPhone = order.technicianPhone || '';
+    payload.technicianPhotoUrl = order.technicianPhotoUrl || '';
+    payload.technicianAssignedAt = order.technicianAssignedAt || new Date().toISOString();
+  } else {
+    // When unassigning: completely clear all technician fields in Firestore
+    payload.technicianId = deleteField();
+    payload.technicianName = deleteField();
+    payload.technicianPhone = deleteField();
+    payload.technicianPhotoUrl = deleteField();
+    payload.technicianAssignedAt = deleteField();
+  }
+
+  await setDoc(docRef, payload, { merge: true });
+}
+
+export async function clearOrderTechnicianInFirestore(orderId: string, additionalUpdates: Partial<Order> = {}): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.ORDERS, orderId);
+  const payload: any = {
+    technicianId: deleteField(),
+    technicianName: deleteField(),
+    technicianPhone: deleteField(),
+    technicianPhotoUrl: deleteField(),
+    technicianAssignedAt: deleteField(),
+    ...sanitizeForFirestore(additionalUpdates)
+  };
+  await updateDoc(docRef, payload);
+}
+
+export async function deleteOrderFromFirestore(orderId: string): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.ORDERS, orderId);
+  await deleteDoc(docRef);
+}
+
+export async function saveCustomerToFirestore(customer: Customer): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.CUSTOMERS, customer.id);
+  await setDoc(docRef, sanitizeForFirestore(customer), { merge: true });
+}
+
+export async function updateCustomerStatusInFirestore(
+  customerId: string, 
+  status: CustomerAccountStatus
+): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.CUSTOMERS, customerId);
+  const now = new Date().toISOString();
+  await updateDoc(docRef, {
+    status: status,
+    accountStatus: status,
+    updatedAt: now
+  });
+}
+
+export async function updateCustomerNotesInFirestore(
+  customerId: string, 
+  notes: string
+): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.CUSTOMERS, customerId);
+  const now = new Date().toISOString();
+  await updateDoc(docRef, {
+    notes: notes,
+    updatedAt: now
+  });
+}
+
+export async function saveCustomerActivityToFirestore(activity: Partial<CustomerActivity>): Promise<void> {
+  const actId = activity.id || activity.activityId || `ACT-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+  const now = activity.timestamp || new Date().toISOString();
+  const docRef = doc(db, COLLECTIONS.CUSTOMER_ACTIVITY, actId);
+  const record: CustomerActivity = {
+    id: actId,
+    activityId: actId,
+    customerId: activity.customerId || '',
+    customerPhone: activity.customerPhone || '',
+    customerName: activity.customerName || '',
+    activityType: activity.activityType || activity.eventType || 'LOGIN_SUCCESS',
+    eventType: activity.eventType || activity.activityType || 'LOGIN_SUCCESS',
+    description: activity.description || '',
+    timestamp: now,
+    createdAt: now,
+    appVersion: activity.appVersion || '',
+    devicePlatform: activity.devicePlatform || '',
+    relatedOrderId: activity.relatedOrderId || '',
+    metadata: activity.metadata || {}
+  };
+  await setDoc(docRef, sanitizeForFirestore(record), { merge: true });
+}
+
+export async function fetchTechniciansFromFirestore(): Promise<Technician[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.TECHNICIANS);
+    const snap = await getDocs(colRef);
+    if (snap.empty) {
+      return [];
+    }
+    return snap.docs.map((d) => normalizeTechnicianFromFirestore(d.data(), d.id));
+  } catch (e) {
+    console.error('Error loading technicians from Firestore:', e);
+    return [];
+  }
+}
+
+export async function saveTechnicianToFirestore(technician: Technician): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.TECHNICIANS, technician.id);
+  await setDoc(docRef, sanitizeForFirestore(technician), { merge: true });
+}
+
+export async function deleteTechnicianFromFirestore(technicianId: string): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.TECHNICIANS, technicianId);
+  await deleteDoc(docRef);
+}
+
+export async function saveComplaintToFirestore(complaint: ServiceComplaintRequest): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.COMPLAINTS, complaint.id);
+  await setDoc(docRef, sanitizeForFirestore(complaint), { merge: true });
+}
+
+export async function savePaymentToFirestore(payment: Payment): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.PAYMENTS, payment.id);
+  await setDoc(docRef, sanitizeForFirestore(payment), { merge: true });
+}
+
+export async function voidPaymentInFirestore(
+  paymentId: string, 
+  voidData: { voidReason: string; voidedBy: string; voidedAt: string }
+): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.PAYMENTS, paymentId);
+  await updateDoc(docRef, {
+    status: 'Voided',
+    paymentStatus: 'Failed',
+    isVoided: true,
+    voidReason: voidData.voidReason,
+    voidedBy: voidData.voidedBy,
+    voidedAt: voidData.voidedAt,
+    updatedAt: voidData.voidedAt
+  });
+}
+
+export async function adjustPaymentInFirestore(
+  paymentId: string, 
+  adjustmentData: Partial<Payment>
+): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.PAYMENTS, paymentId);
+  await updateDoc(docRef, sanitizeForFirestore({
+    ...adjustmentData,
+    status: 'Adjusted',
+    updatedAt: new Date().toISOString()
+  }));
+}
+
+export async function fetchPaymentsByOrderIdFromFirestore(orderId: string): Promise<Payment[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.PAYMENTS);
+    const q = query(colRef, where('orderId', '==', orderId));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => sanitizeFirestoreTimestamps<Payment>({ ...(d.data() as Payment), id: d.id }));
+  } catch (err) {
+    console.error('Error fetching payments for order:', err);
+    return [];
+  }
+}
+
+export async function saveSettingsToFirestore(settings: CompanySettings): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.APP_SETTINGS, 'global');
+  await setDoc(docRef, sanitizeForFirestore(settings), { merge: true });
+  // Also sync to 'settings' collection for backward compatibility
+  const legacyRef = doc(db, COLLECTIONS.SETTINGS, 'company');
+  await setDoc(legacyRef, sanitizeForFirestore(settings), { merge: true });
+}
+
+// ----------------------------------------------------
+// 8. EXPENSES & PROFIT/LOSS DATA PERSISTENCE
+// ----------------------------------------------------
+
+export async function fetchExpensesFromFirestore(): Promise<Expense[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.EXPENSES);
+    const snap = await getDocs(colRef);
+    if (snap.empty) {
+      return [];
+    }
+    const items = snap.docs.map((d) => normalizeExpenseFromFirestore(d.data(), d.id));
+    items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime() || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return items;
+  } catch (e) {
+    console.error('Error loading expenses from Firestore:', e);
+    return [];
+  }
+}
+
+export async function saveExpenseToFirestore(expense: Partial<Expense>): Promise<Expense> {
+  const now = new Date().toISOString();
+  const id = expense.id || expense.expenseId || `EXP-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+  const date = expense.date || now.split('T')[0];
+  const rawAmt = Number(expense.amount ?? 0);
+  const amount = isNaN(rawAmt) ? 0 : Math.max(0, rawAmt);
+
+  const formatted: Expense = {
+    id,
+    expenseId: id,
+    date,
+    category: expense.category || 'Miscellaneous',
+    amount,
+    paymentMode: expense.paymentMode || 'Cash',
+    description: (expense.description || '').trim(),
+    vendorPayee: (expense.vendorPayee || expense.vendorPayee || '').trim(),
+    receiptUrl: expense.receiptUrl || '',
+    receiptFileName: expense.receiptFileName || '',
+    createdByUid: expense.createdByUid || '',
+    createdByName: expense.createdByName || '',
+    createdByEmail: expense.createdByEmail || '',
+    createdAt: expense.createdAt || now,
+    updatedAt: now,
+    updatedByUid: expense.updatedByUid,
+    updatedByName: expense.updatedByName,
+    notes: expense.notes || '',
+    referenceNumber: (expense.referenceNumber || '').trim()
+  };
+
+  const docRef = doc(db, COLLECTIONS.EXPENSES, id);
+  await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+  return formatted;
+}
+
+export async function deleteExpenseFromFirestore(expenseId: string): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.EXPENSES, expenseId);
+  await deleteDoc(docRef);
+}
+
+// ----------------------------------------------------
+// 9. SUPPLIERS DIRECTORY PERSISTENCE
+// ----------------------------------------------------
+
+export const normalizeSupplierFromFirestore = (docData: any, docId: string): Supplier => {
+  const id = docData.id || docData.supplierId || docId;
+  const now = new Date().toISOString();
+  return {
+    id,
+    supplierId: id,
+    name: docData.name || 'Unnamed Supplier',
+    phone: docData.phone || '',
+    email: docData.email || '',
+    gstin: (docData.gstin || '').toUpperCase().trim(),
+    address: docData.address || '',
+    contactPerson: docData.contactPerson || '',
+    status: docData.status === 'Inactive' ? 'Inactive' : 'Active',
+    totalPurchases: Number(docData.totalPurchases ?? 0),
+    totalPaid: Number(docData.totalPaid ?? 0),
+    totalDue: Number(docData.totalDue ?? 0),
+    notes: docData.notes || '',
+    createdAt: docData.createdAt || now,
+    updatedAt: docData.updatedAt || now,
+    createdByUid: docData.createdByUid,
+    createdByName: docData.createdByName
+  };
+};
+
+export async function fetchSuppliersFromFirestore(): Promise<Supplier[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.SUPPLIERS);
+    const snap = await getDocs(colRef);
+    if (snap.empty) {
+      return [];
+    }
+    return snap.docs.map((d) => normalizeSupplierFromFirestore(d.data(), d.id));
+  } catch (e) {
+    console.error('Error fetching suppliers from Firestore:', e);
+    return [];
+  }
+}
+
+export async function saveSupplierToFirestore(supplier: Partial<Supplier>): Promise<Supplier> {
+  const now = new Date().toISOString();
+  const id = supplier.id || supplier.supplierId || `SUP-${Math.floor(100 + Math.random() * 900)}`;
+  
+  const formatted: Supplier = {
+    id,
+    supplierId: id,
+    name: (supplier.name || '').trim(),
+    phone: (supplier.phone || '').trim(),
+    email: (supplier.email || '').trim(),
+    gstin: (supplier.gstin || '').toUpperCase().trim(),
+    address: (supplier.address || '').trim(),
+    contactPerson: (supplier.contactPerson || '').trim(),
+    status: supplier.status === 'Inactive' ? 'Inactive' : 'Active',
+    totalPurchases: Number(supplier.totalPurchases ?? 0),
+    totalPaid: Number(supplier.totalPaid ?? 0),
+    totalDue: Number(supplier.totalDue ?? Math.max(0, Number(supplier.totalPurchases ?? 0) - Number(supplier.totalPaid ?? 0))),
+    notes: supplier.notes || '',
+    createdAt: supplier.createdAt || now,
+    updatedAt: now,
+    createdByUid: supplier.createdByUid,
+    createdByName: supplier.createdByName
+  };
+
+  const docRef = doc(db, COLLECTIONS.SUPPLIERS, id);
+  await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+  return formatted;
+}
+
+export async function deleteSupplierFromFirestore(supplierId: string): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.SUPPLIERS, supplierId);
+  await deleteDoc(docRef);
+}
+
+export function subscribeToSuppliers(
+  onData: (suppliers: Supplier[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.SUPPLIERS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => normalizeSupplierFromFirestore(d.data(), d.id));
+      list.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      onData(list);
+    },
+    (err) => {
+      console.warn('Suppliers onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+// ----------------------------------------------------
+// 10. PURCHASES & BILLS PERSISTENCE
+// ----------------------------------------------------
+
+export const normalizePurchaseFromFirestore = (docData: any, docId: string): Purchase => {
+  const id = docData.id || docData.purchaseId || docId;
+  const now = new Date().toISOString();
+  
+  let rawItems = docData.items;
+  if (typeof rawItems === 'string') {
+    try {
+      rawItems = JSON.parse(rawItems);
+    } catch {
+      rawItems = [];
+    }
+  }
+  const items: PurchaseItem[] = Array.isArray(rawItems)
+    ? rawItems.map((item: any) => ({
+        productId: item.productId || '',
+        productName: item.productName || 'Item',
+        sku: item.sku || '',
+        model: item.model || '',
+        category: item.category || '',
+        quantity: Number(item.quantity ?? 1),
+        purchasePrice: Number(item.purchasePrice ?? item.price ?? 0),
+        gstRate: Number(item.gstRate ?? 18),
+        gstAmount: Number(item.gstAmount ?? 0),
+        discount: Number(item.discount ?? 0),
+        totalPrice: Number(item.totalPrice ?? ((Number(item.quantity ?? 1) * Number(item.purchasePrice ?? 0)) - Number(item.discount ?? 0) + Number(item.gstAmount ?? 0))),
+        serialNumbers: Array.isArray(item.serialNumbers) ? item.serialNumbers : []
+      }))
+    : [];
+
+  const subTotal = Number(docData.subTotal ?? 0);
+  const totalDiscount = Number(docData.totalDiscount ?? 0);
+  const totalGst = Number(docData.totalGst ?? 0);
+  const grandTotal = Number(docData.grandTotal ?? (subTotal - totalDiscount + totalGst));
+  const amountPaid = Number(docData.amountPaid ?? 0);
+  const balanceDue = Number(docData.balanceDue ?? Math.max(0, grandTotal - amountPaid));
+
+  let paymentStatus: 'Paid' | 'Partially Paid' | 'Due' = docData.paymentStatus || 'Due';
+  if (amountPaid >= grandTotal && grandTotal > 0) {
+    paymentStatus = 'Paid';
+  } else if (amountPaid > 0) {
+    paymentStatus = 'Partially Paid';
+  }
+
+  return {
+    id,
+    purchaseId: id,
+    billNumber: docData.billNumber || '',
+    supplierId: docData.supplierId || '',
+    supplierName: docData.supplierName || 'Unknown Supplier',
+    supplierPhone: docData.supplierPhone || '',
+    supplierGstin: docData.supplierGstin || '',
+    purchaseDate: docData.purchaseDate || now.split('T')[0],
+    items,
+    subTotal,
+    totalDiscount,
+    totalGst,
+    grandTotal,
+    amountPaid,
+    balanceDue,
+    paymentStatus,
+    paymentMode: docData.paymentMode || 'Bank Transfer',
+    paymentReference: docData.paymentReference || '',
+    invoiceUrl: docData.invoiceUrl || '',
+    invoiceFileName: docData.invoiceFileName || '',
+    status: docData.status || 'Received',
+    stockUpdated: docData.stockUpdated !== undefined ? !!docData.stockUpdated : true,
+    notes: docData.notes || '',
+    createdByUid: docData.createdByUid,
+    createdByName: docData.createdByName,
+    createdByEmail: docData.createdByEmail,
+    createdAt: docData.createdAt || now,
+    updatedAt: docData.updatedAt || now
+  };
+};
+
+export async function fetchPurchasesFromFirestore(): Promise<Purchase[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.PURCHASES);
+    const snap = await getDocs(colRef);
+    if (snap.empty) {
+      return [];
+    }
+    const list = snap.docs.map((d) => normalizePurchaseFromFirestore(d.data(), d.id));
+    list.sort((a, b) => new Date(b.purchaseDate).getTime() - new Date(a.purchaseDate).getTime() || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return list;
+  } catch (e) {
+    console.error('Error fetching purchases from Firestore:', e);
+    return [];
+  }
+}
+
+export async function savePurchaseToFirestore(purchase: Partial<Purchase>): Promise<Purchase> {
+  const now = new Date().toISOString();
+  const id = purchase.id || purchase.purchaseId || `PO-${Math.floor(1000 + Math.random() * 9000)}`;
+
+  const subTotal = Number(purchase.subTotal ?? 0);
+  const totalDiscount = Number(purchase.totalDiscount ?? 0);
+  const totalGst = Number(purchase.totalGst ?? 0);
+  const grandTotal = Number(purchase.grandTotal ?? Math.max(0, subTotal - totalDiscount + totalGst));
+  const amountPaid = Number(purchase.amountPaid ?? 0);
+  const balanceDue = Number(purchase.balanceDue ?? Math.max(0, grandTotal - amountPaid));
+
+  let paymentStatus: 'Paid' | 'Partially Paid' | 'Due' = purchase.paymentStatus || 'Due';
+  if (amountPaid >= grandTotal && grandTotal > 0) {
+    paymentStatus = 'Paid';
+  } else if (amountPaid > 0) {
+    paymentStatus = 'Partially Paid';
+  } else {
+    paymentStatus = 'Due';
+  }
+
+  const formatted: Purchase = {
+    id,
+    purchaseId: id,
+    billNumber: (purchase.billNumber || '').trim(),
+    supplierId: purchase.supplierId || '',
+    supplierName: (purchase.supplierName || '').trim(),
+    supplierPhone: (purchase.supplierPhone || '').trim(),
+    supplierGstin: (purchase.supplierGstin || '').trim(),
+    purchaseDate: purchase.purchaseDate || now.split('T')[0],
+    items: purchase.items || [],
+    subTotal,
+    totalDiscount,
+    totalGst,
+    grandTotal,
+    amountPaid,
+    balanceDue,
+    paymentStatus,
+    paymentMode: purchase.paymentMode || 'Bank Transfer',
+    paymentReference: (purchase.paymentReference || '').trim(),
+    invoiceUrl: purchase.invoiceUrl || '',
+    invoiceFileName: purchase.invoiceFileName || '',
+    status: purchase.status || 'Received',
+    stockUpdated: purchase.stockUpdated !== undefined ? purchase.stockUpdated : true,
+    notes: purchase.notes || '',
+    createdByUid: purchase.createdByUid,
+    createdByName: purchase.createdByName,
+    createdByEmail: purchase.createdByEmail,
+    createdAt: purchase.createdAt || now,
+    updatedAt: now
+  };
+
+  const docRef = doc(db, COLLECTIONS.PURCHASES, id);
+  await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+  return formatted;
+}
+
+export async function deletePurchaseFromFirestore(purchaseId: string): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.PURCHASES, purchaseId);
+  await deleteDoc(docRef);
+}
+
+export function subscribeToPurchases(
+  onData: (purchases: Purchase[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.PURCHASES);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => normalizePurchaseFromFirestore(d.data(), d.id));
+      list.sort((a, b) => new Date(b.purchaseDate).getTime() - new Date(a.purchaseDate).getTime() || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onData(list);
+    },
+    (err) => {
+      console.warn('Purchases onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+// ----------------------------------------------------
+// 11. INVENTORY STOCK TRANSACTIONS & MOVEMENT LEDGER
+// ----------------------------------------------------
+
+export const normalizeStockTransactionFromFirestore = (docData: any, docId: string): StockTransaction => {
+  const id = docData.id || docData.transactionId || docId;
+  const now = new Date().toISOString();
+  return {
+    id,
+    transactionId: id,
+    productId: docData.productId || '',
+    productName: docData.productName || 'Product',
+    sku: docData.sku || '',
+    model: docData.model || '',
+    category: docData.category || '',
+    type: docData.type || 'MANUAL_IN',
+    quantity: Number(docData.quantity ?? 0),
+    previousStock: Number(docData.previousStock ?? 0),
+    newStock: Number(docData.newStock ?? 0),
+    unitCost: docData.unitCost !== undefined ? Number(docData.unitCost) : undefined,
+    referenceType: docData.referenceType || 'MANUAL',
+    referenceId: docData.referenceId || '',
+    reason: docData.reason || 'Inventory adjustment',
+    serialNumbers: Array.isArray(docData.serialNumbers) ? docData.serialNumbers : [],
+    actorUid: docData.actorUid || '',
+    actorName: docData.actorName || 'System Admin',
+    actorEmail: docData.actorEmail || '',
+    timestamp: docData.timestamp || now
+  };
+};
+
+export async function fetchStockTransactionsFromFirestore(): Promise<StockTransaction[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.STOCK_TRANSACTIONS);
+    const snap = await getDocs(colRef);
+    if (snap.empty) {
+      return [];
+    }
+    const list = snap.docs.map((d) => normalizeStockTransactionFromFirestore(d.data(), d.id));
+    list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+    return list;
+  } catch (e) {
+    console.error('Error fetching stock transactions from Firestore:', e);
+    return [];
+  }
+}
+
+export async function saveStockTransactionToFirestore(transaction: Partial<StockTransaction>): Promise<StockTransaction> {
+  const now = new Date().toISOString();
+  const id = transaction.id || transaction.transactionId || `STX-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+  
+  const formatted: StockTransaction = {
+    id,
+    transactionId: id,
+    productId: transaction.productId || '',
+    productName: transaction.productName || '',
+    sku: transaction.sku || '',
+    model: transaction.model || '',
+    category: transaction.category || '',
+    type: transaction.type || 'MANUAL_IN',
+    quantity: Math.abs(Number(transaction.quantity ?? 0)),
+    previousStock: Number(transaction.previousStock ?? 0),
+    newStock: Number(transaction.newStock ?? 0),
+    unitCost: transaction.unitCost !== undefined ? Number(transaction.unitCost) : undefined,
+    referenceType: transaction.referenceType || 'MANUAL',
+    referenceId: transaction.referenceId || '',
+    reason: transaction.reason || 'Stock update',
+    serialNumbers: Array.isArray(transaction.serialNumbers) ? transaction.serialNumbers : [],
+    actorUid: transaction.actorUid || '',
+    actorName: transaction.actorName || 'Admin',
+    actorEmail: transaction.actorEmail || '',
+    timestamp: transaction.timestamp || now
+  };
+
+  const docRef = doc(db, COLLECTIONS.STOCK_TRANSACTIONS, id);
+  await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+  return formatted;
+}
+
+export function subscribeToStockTransactions(
+  onData: (txs: StockTransaction[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.STOCK_TRANSACTIONS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => normalizeStockTransactionFromFirestore(d.data(), d.id));
+      list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+      onData(list);
+    },
+    (err) => {
+      console.warn('Stock transactions onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function updateProductStockInFirestore(
+  productId: string, 
+  newStock: number, 
+  minStockLevel?: number,
+  stockStatus?: 'In Stock' | 'Low Stock' | 'Out of Stock'
+): Promise<void> {
+  const finalMinStock = minStockLevel !== undefined ? minStockLevel : 5;
+  let finalStatus = stockStatus;
+  if (!finalStatus) {
+    if (newStock <= 0) finalStatus = 'Out of Stock';
+    else if (newStock <= finalMinStock) finalStatus = 'Low Stock';
+    else finalStatus = 'In Stock';
+  }
+
+  const docRef = doc(db, COLLECTIONS.PRODUCTS, productId);
+  await updateDoc(docRef, sanitizeForFirestore({
+    stock: newStock,
+    currentStock: newStock,
+    stockStatus: finalStatus,
+    updatedAt: new Date().toISOString()
+  }));
+}
+
+// ----------------------------------------------------
+// AMC & SUBSCRIPTIONS SYSTEM
+// ----------------------------------------------------
+
+export const INITIAL_AMC_PLANS: AMCPlan[] = [
+  {
+    id: 'PLAN-CCTV-ANNUAL',
+    planId: 'PLAN-CCTV-ANNUAL',
+    name: 'CCTV Comprehensive Annual Care',
+    category: 'CCTV',
+    categoryId: 'cat-cctv',
+    description: 'Complete annual maintenance covering camera sensor calibration, lens cleaning, DVR/NVR health, power supply testing, and connector integrity.',
+    validityMonths: 12,
+    totalVisits: 4,
+    routineServiceFrequencyMonths: 3,
+    breakdownVisitsIncluded: 2,
+    basePrice: 3999,
+    gstRate: 18,
+    finalPrice: 4719,
+    features: [
+      '4 Scheduled Preventive Quarterly Maintenance Visits',
+      '2 Priority Breakdown & Emergency Callouts Included',
+      'Lens Cleaning & Camera Focus Calibration',
+      'Hard Disk Health, Recording Log & Storage Optimization',
+      'BNC / RJ45 Connector Re-crimping & Power Adapter Check',
+      'Priority 4-Hour Response Time for Service Complaints'
+    ],
+    active: true,
+    sortOrder: 1,
+    createdAt: new Date().toISOString()
+  },
+  {
+    id: 'PLAN-DOORLOCK-GOLD',
+    planId: 'PLAN-DOORLOCK-GOLD',
+    name: 'Smart Door Lock Gold Care',
+    category: 'Door Lock',
+    categoryId: 'cat-doorlock',
+    description: 'Comprehensive digital lock servicing including biometric optical cleaning, mortise lubrication, firmware updates, and battery replacement audits.',
+    validityMonths: 12,
+    totalVisits: 3,
+    routineServiceFrequencyMonths: 4,
+    breakdownVisitsIncluded: 1,
+    basePrice: 2499,
+    gstRate: 18,
+    finalPrice: 2949,
+    features: [
+      '3 Routine Preventive Servicing Visits per Year',
+      '1 Free Emergency Lockout Assistance Visit',
+      'Biometric Fingerprint Scanner Recalibration',
+      'Deadbolt & Latch Alignment and Lubrication',
+      'WiFi Bridge / Zigbee Connectivity Diagnostics',
+      'Firmware Updates & Free Alkaline Battery Testing'
+    ],
+    active: true,
+    sortOrder: 2,
+    createdAt: new Date().toISOString()
+  },
+  {
+    id: 'PLAN-FULL-SECURITY-PRO',
+    planId: 'PLAN-FULL-SECURITY-PRO',
+    name: 'Full Home Security & Automation Pro',
+    category: 'Home Security',
+    categoryId: 'cat-security',
+    description: 'All-inclusive annual maintenance for Video Door Phones, smart alarm panels, motion PIR sensors, and motorized smart gates.',
+    validityMonths: 12,
+    totalVisits: 6,
+    routineServiceFrequencyMonths: 2,
+    breakdownVisitsIncluded: 3,
+    basePrice: 7999,
+    gstRate: 18,
+    finalPrice: 9439,
+    features: [
+      '6 Routine Bi-Monthly Inspection & Cleaning Visits',
+      '3 Dedicated Emergency Breakdown Callouts',
+      'VDP Outdoor Camera & Indoor Intercom Screen Diagnostics',
+      'Siren, Magnetic Door Contacts & PIR Sensor RF Testing',
+      'Motorized Gate Rack, Pinion Lubrication & Limit Switch Calibration',
+      '24/7 Dedicated Operations Dispatch SLA'
+    ],
+    active: true,
+    sortOrder: 3,
+    createdAt: new Date().toISOString()
+  }
+];
+
+export const normalizeAMCPlanFromFirestore = (data: any, docId: string): AMCPlan => {
+  const basePrice = Number(data.basePrice ?? data.price ?? 0);
+  const gstRate = Number(data.gstRate ?? 18);
+  const finalPrice = Number(data.finalPrice ?? Math.round(basePrice + (basePrice * gstRate) / 100));
+
+  return {
+    id: docId || data.id || data.planId || `PLAN-${Date.now()}`,
+    planId: docId || data.planId || data.id,
+    name: data.name || 'Unnamed AMC Plan',
+    category: data.category || 'CCTV',
+    categoryId: data.categoryId || '',
+    description: data.description || '',
+    validityMonths: Number(data.validityMonths ?? 12),
+    totalVisits: Number(data.totalVisits ?? 4),
+    routineServiceFrequencyMonths: Number(data.routineServiceFrequencyMonths ?? 3),
+    breakdownVisitsIncluded: Number(data.breakdownVisitsIncluded ?? 2),
+    basePrice,
+    gstRate,
+    finalPrice,
+    features: Array.isArray(data.features) ? data.features : [],
+    active: data.active !== false,
+    sortOrder: Number(data.sortOrder ?? 1),
+    createdAt: data.createdAt ? parseAnyDate(data.createdAt).toISOString() : new Date().toISOString(),
+    updatedAt: data.updatedAt ? parseAnyDate(data.updatedAt).toISOString() : undefined
+  };
+};
+
+export const formatAMCPlanToFirestore = (plan: Partial<AMCPlan>): Record<string, any> => {
+  const basePrice = Number(plan.basePrice ?? 0);
+  const gstRate = Number(plan.gstRate ?? 18);
+  const finalPrice = Number(plan.finalPrice ?? Math.round(basePrice + (basePrice * gstRate) / 100));
+  const id = plan.id || plan.planId || `PLAN-${Date.now()}`;
+
+  return {
+    id,
+    planId: id,
+    name: plan.name || 'AMC Plan',
+    category: plan.category || 'CCTV',
+    categoryId: plan.categoryId || '',
+    description: plan.description || '',
+    validityMonths: Number(plan.validityMonths ?? 12),
+    totalVisits: Number(plan.totalVisits ?? 4),
+    routineServiceFrequencyMonths: Number(plan.routineServiceFrequencyMonths ?? 3),
+    breakdownVisitsIncluded: Number(plan.breakdownVisitsIncluded ?? 0),
+    basePrice,
+    gstRate,
+    finalPrice,
+    features: Array.isArray(plan.features) ? plan.features : [],
+    active: plan.active !== false,
+    sortOrder: Number(plan.sortOrder ?? 1),
+    updatedAt: new Date().toISOString(),
+    createdAt: plan.createdAt || new Date().toISOString()
+  };
+};
+
+export const normalizeAMCSubscriptionFromFirestore = (data: any, docId: string): AMCSubscription => {
+  const totalVisits = Number(data.totalVisits ?? 4);
+  const visitsUsed = Number(data.visitsUsed ?? 0);
+  const visitsRemaining = data.visitsRemaining !== undefined 
+    ? Number(data.visitsRemaining) 
+    : Math.max(0, totalVisits - visitsUsed);
+
+  const planPrice = Number(data.planPrice ?? data.basePrice ?? 0);
+  const gstRate = Number(data.gstRate ?? 18);
+  const totalAmount = Number(data.totalAmount ?? data.finalPrice ?? Math.round(planPrice + (planPrice * gstRate) / 100));
+  const amountPaid = Number(data.amountPaid ?? 0);
+  const balanceDue = Number(data.balanceDue ?? Math.max(0, totalAmount - amountPaid));
+
+  // Determine renewalDue flag based on expiration date (if <= 30 days remaining or expired)
+  const expiry = data.expiryDate ? new Date(data.expiryDate) : null;
+  const now = new Date();
+  const isExpiringSoon = expiry ? (expiry.getTime() - now.getTime()) <= (30 * 24 * 60 * 60 * 1000) : false;
+  const renewalDue = data.renewalDue !== undefined ? Boolean(data.renewalDue) : isExpiringSoon;
+
+  return {
+    id: docId || data.id || `AMC-${Date.now()}`,
+    subscriptionNumber: data.subscriptionNumber || docId || data.id,
+    customerId: data.customerId || '',
+    customerName: data.customerName || 'Customer',
+    customerPhone: data.customerPhone || '',
+    customerEmail: data.customerEmail || '',
+    serviceAddress: data.serviceAddress || '',
+    category: data.category || 'CCTV',
+    categoryId: data.categoryId || '',
+    planId: data.planId || '',
+    planName: data.planName || 'AMC Plan',
+    startDate: data.startDate || new Date().toISOString().split('T')[0],
+    expiryDate: data.expiryDate || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    totalVisits,
+    visitsUsed,
+    visitsRemaining,
+    routineFrequencyMonths: Number(data.routineFrequencyMonths ?? 3),
+    nextServiceDue: data.nextServiceDue || '',
+    status: (data.status as AMCSubscriptionStatus) || 'Active',
+    paymentStatus: (data.paymentStatus as AMCPaymentStatus) || 'Paid',
+    planPrice,
+    gstRate,
+    totalAmount,
+    amountPaid,
+    balanceDue,
+    paymentMethod: data.paymentMethod || 'Online / UPI',
+    paymentId: data.paymentId || '',
+    renewalDue,
+    autoRenew: Boolean(data.autoRenew),
+    notes: data.notes || '',
+    assignedTechnicianId: data.assignedTechnicianId || '',
+    assignedTechnicianName: data.assignedTechnicianName || '',
+    assignedTechnicianPhone: data.assignedTechnicianPhone || '',
+    previousSubscriptionId: data.previousSubscriptionId || '',
+    renewedSubscriptionId: data.renewedSubscriptionId || '',
+    createdAt: data.createdAt ? parseAnyDate(data.createdAt).toISOString() : new Date().toISOString(),
+    updatedAt: data.updatedAt ? parseAnyDate(data.updatedAt).toISOString() : undefined,
+    createdByUid: data.createdByUid || '',
+    createdByName: data.createdByName || ''
+  };
+};
+
+export const formatAMCSubscriptionToFirestore = (sub: Partial<AMCSubscription>): Record<string, any> => {
+  const id = sub.id || `AMC-${Date.now()}`;
+  const totalVisits = Number(sub.totalVisits ?? 4);
+  const visitsUsed = Number(sub.visitsUsed ?? 0);
+  const visitsRemaining = Math.max(0, totalVisits - visitsUsed);
+
+  const planPrice = Number(sub.planPrice ?? 0);
+  const gstRate = Number(sub.gstRate ?? 18);
+  const totalAmount = Number(sub.totalAmount ?? Math.round(planPrice + (planPrice * gstRate) / 100));
+  const amountPaid = Number(sub.amountPaid ?? totalAmount);
+  const balanceDue = Number(sub.balanceDue ?? Math.max(0, totalAmount - amountPaid));
+
+  return {
+    id,
+    subscriptionNumber: sub.subscriptionNumber || id,
+    customerId: sub.customerId || '',
+    customerName: sub.customerName || '',
+    customerPhone: sub.customerPhone || '',
+    customerEmail: sub.customerEmail || '',
+    serviceAddress: sub.serviceAddress || '',
+    category: sub.category || 'CCTV',
+    categoryId: sub.categoryId || '',
+    planId: sub.planId || '',
+    planName: sub.planName || '',
+    startDate: sub.startDate || new Date().toISOString().split('T')[0],
+    expiryDate: sub.expiryDate || '',
+    totalVisits,
+    visitsUsed,
+    visitsRemaining,
+    routineFrequencyMonths: Number(sub.routineFrequencyMonths ?? 3),
+    nextServiceDue: sub.nextServiceDue || '',
+    status: sub.status || 'Active',
+    paymentStatus: sub.paymentStatus || 'Paid',
+    planPrice,
+    gstRate,
+    totalAmount,
+    amountPaid,
+    balanceDue,
+    paymentMethod: sub.paymentMethod || 'Online / UPI',
+    paymentId: sub.paymentId || '',
+    renewalDue: Boolean(sub.renewalDue),
+    autoRenew: Boolean(sub.autoRenew),
+    notes: sub.notes || '',
+    assignedTechnicianId: sub.assignedTechnicianId || '',
+    assignedTechnicianName: sub.assignedTechnicianName || '',
+    assignedTechnicianPhone: sub.assignedTechnicianPhone || '',
+    previousSubscriptionId: sub.previousSubscriptionId || '',
+    renewedSubscriptionId: sub.renewedSubscriptionId || '',
+    createdAt: sub.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    createdByUid: sub.createdByUid || '',
+    createdByName: sub.createdByName || ''
+  };
+};
+
+export const normalizeAMCVisitFromFirestore = (data: any, docId: string): AMCVisit => {
+  return {
+    id: docId || data.id || `VISIT-${Date.now()}`,
+    subscriptionId: data.subscriptionId || '',
+    subscriptionNumber: data.subscriptionNumber || data.subscriptionId || '',
+    customerId: data.customerId || '',
+    customerName: data.customerName || 'Customer',
+    customerPhone: data.customerPhone || '',
+    serviceAddress: data.serviceAddress || '',
+    category: data.category || 'CCTV',
+    planName: data.planName || '',
+    visitType: (data.visitType as AMCVisitType) || 'Routine Service',
+    scheduledDate: data.scheduledDate || new Date().toISOString().split('T')[0],
+    completedDate: data.completedDate ? parseAnyDate(data.completedDate).toISOString() : undefined,
+    technicianId: data.technicianId || '',
+    technicianName: data.technicianName || '',
+    technicianPhone: data.technicianPhone || '',
+    status: (data.status as AMCVisitStatus) || 'Scheduled',
+    checklist: Array.isArray(data.checklist) ? data.checklist : [],
+    notes: data.notes || '',
+    technicianRemarks: data.technicianRemarks || '',
+    customerSignatureUrl: data.customerSignatureUrl || '',
+    createdAt: data.createdAt ? parseAnyDate(data.createdAt).toISOString() : new Date().toISOString(),
+    updatedAt: data.updatedAt ? parseAnyDate(data.updatedAt).toISOString() : undefined,
+    createdByUid: data.createdByUid || '',
+    createdByName: data.createdByName || ''
+  };
+};
+
+export const formatAMCVisitToFirestore = (visit: Partial<AMCVisit>): Record<string, any> => {
+  const id = visit.id || `VISIT-${Date.now()}`;
+  return {
+    id,
+    subscriptionId: visit.subscriptionId || '',
+    subscriptionNumber: visit.subscriptionNumber || visit.subscriptionId || '',
+    customerId: visit.customerId || '',
+    customerName: visit.customerName || '',
+    customerPhone: visit.customerPhone || '',
+    serviceAddress: visit.serviceAddress || '',
+    category: visit.category || 'CCTV',
+    planName: visit.planName || '',
+    visitType: visit.visitType || 'Routine Service',
+    scheduledDate: visit.scheduledDate || new Date().toISOString().split('T')[0],
+    completedDate: visit.completedDate || '',
+    technicianId: visit.technicianId || '',
+    technicianName: visit.technicianName || '',
+    technicianPhone: visit.technicianPhone || '',
+    status: visit.status || 'Scheduled',
+    checklist: Array.isArray(visit.checklist) ? visit.checklist : [],
+    notes: visit.notes || '',
+    technicianRemarks: visit.technicianRemarks || '',
+    customerSignatureUrl: visit.customerSignatureUrl || '',
+    createdAt: visit.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    createdByUid: visit.createdByUid || '',
+    createdByName: visit.createdByName || ''
+  };
+};
+
+// ----------------------------------------------------
+// AMC FIRESTORE SUBSCRIPTION & CRUD METHODS
+// ----------------------------------------------------
+
+export function subscribeToAMCPlans(
+  onData: (plans: AMCPlan[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.AMC_PLANS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const plans = snapshot.docs.map((d) => normalizeAMCPlanFromFirestore(d.data(), d.id));
+      plans.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+      onData(plans);
+    },
+    (err) => {
+      console.warn('AMC plans onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function fetchAMCPlansFromFirestore(): Promise<AMCPlan[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.AMC_PLANS);
+    const snap = await getDocs(colRef);
+    const plans = snap.docs.map((d) => normalizeAMCPlanFromFirestore(d.data(), d.id));
+    plans.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+    return plans;
+  } catch (err) {
+    console.error('Error fetching AMC plans:', err);
+    return [];
+  }
+}
+
+export async function saveAMCPlanToFirestore(plan: Partial<AMCPlan>): Promise<AMCPlan> {
+  const id = plan.id || plan.planId || `PLAN-${Date.now()}`;
+  const docRef = doc(db, COLLECTIONS.AMC_PLANS, id);
+  const formatted = formatAMCPlanToFirestore({ ...plan, id });
+  await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+  return normalizeAMCPlanFromFirestore(formatted, id);
+}
+
+export async function deleteAMCPlanFromFirestore(planId: string): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.AMC_PLANS, planId);
+  await deleteDoc(docRef);
+}
+
+export async function seedInitialAMCPlansIfEmpty(): Promise<void> {
+  try {
+    const snap = await getDocs(collection(db, COLLECTIONS.AMC_PLANS));
+    if (snap.empty) {
+      console.log('Seeding initial AMC Plans catalog into Firestore...');
+      const batch = writeBatch(db);
+      for (const p of INITIAL_AMC_PLANS) {
+        const docRef = doc(db, COLLECTIONS.AMC_PLANS, p.id);
+        batch.set(docRef, sanitizeForFirestore(formatAMCPlanToFirestore(p)));
+      }
+      await batch.commit();
+      console.log('AMC Plans catalog seeded successfully.');
+    }
+  } catch (err) {
+    console.warn('Notice seeding AMC plans:', err);
+  }
+}
+
+export async function seedInitialTechniciansIfEmpty(): Promise<void> {
+  try {
+    const snap = await getDocs(collection(db, COLLECTIONS.TECHNICIANS));
+    if (snap.empty) {
+      console.log('Seeding initial certified technicians roster into Firestore...');
+      const batch = writeBatch(db);
+      for (const tech of INITIAL_TECHNICIANS) {
+        const docRef = doc(db, COLLECTIONS.TECHNICIANS, tech.id);
+        batch.set(docRef, sanitizeForFirestore(tech));
+      }
+      await batch.commit();
+      console.log('Technicians roster seeded successfully.');
+    }
+  } catch (err) {
+    console.warn('Notice seeding technicians:', err);
+  }
+}
+
+export async function seedInitialOrdersIfEmpty(): Promise<void> {
+  try {
+    const snap = await getDocs(collection(db, COLLECTIONS.ORDERS));
+    if (snap.empty) {
+      console.log('Seeding initial sample orders into Firestore...');
+      for (const order of INITIAL_ORDERS) {
+        await saveOrderToFirestore(order);
+      }
+      console.log('Sample orders seeded successfully.');
+    }
+  } catch (err) {
+    console.warn('Notice seeding initial orders:', err);
+  }
+}
+
+export async function seedInitialProductsIfEmpty(): Promise<void> {
+  try {
+    const snap = await getDocs(collection(db, COLLECTIONS.PRODUCTS));
+    const hasCctv = !snap.empty && snap.docs.some((d) => d.data().category === 'CCTV');
+    const hasHomeSec = !snap.empty && snap.docs.some((d) => d.data().category === 'Home Security');
+
+    if (snap.empty || !hasCctv || !hasHomeSec) {
+      const batch = writeBatch(db);
+      if (snap.empty || !hasCctv) {
+        for (const item of RAW_PROTEQ_CCTV_MASTER_DEFINITIONS) {
+          const docRef = doc(db, COLLECTIONS.PRODUCTS, item.productId);
+          const effectiveGst = item.itemType === 'INSTALLATION' ? 18 : 18;
+          const finalPrice = Math.round(item.basePrice + (item.basePrice * effectiveGst) / 100);
+          const formatted = formatProductToFirestore({
+            productId: item.productId,
+            id: item.productId,
+            categoryId: 'cat-cctv',
+            categoryName: 'CCTV',
+            category: 'CCTV',
+            itemType: item.itemType,
+            productType: item.cameraType || item.itemType,
+            subCategory: item.cameraType || item.itemType,
+            cameraType: item.cameraType,
+            resolution: item.resolution,
+            indoorOutdoor: item.indoorOutdoor,
+            cameraStyle: item.cameraStyle,
+            brand: item.brand,
+            brandId: 'brand-proteq',
+            model: item.model,
+            variant: item.variant,
+            name: item.name,
+            productName: item.name,
+            specification: item.specifications,
+            specifications: item.specifications,
+            description: item.description,
+            basePrice: item.basePrice,
+            price: item.basePrice,
+            unitType: item.unitType,
+            gstRate: effectiveGst,
+            gstPercent: effectiveGst,
+            finalPrice: finalPrice,
+            finalCustomerPrice: finalPrice,
+            imageUrl: item.imageUrl || '',
+            active: true,
+            isActive: true,
+            stock: 15,
+            currentStock: 15,
+            minStockLevel: 5,
+            stockStatus: 'In Stock'
+          });
+          batch.set(docRef, sanitizeForFirestore(formatted), { merge: true });
+        }
+      }
+
+      if (snap.empty || !hasHomeSec) {
+        for (const item of RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS) {
+          const docRef = doc(db, COLLECTIONS.PRODUCTS, item.productId);
+          const effectiveGst = item.itemType === 'INSTALLATION' ? 18 : 18;
+          const finalPrice = item.basePrice > 0 ? Math.round(item.basePrice + (item.basePrice * effectiveGst) / 100) : 0;
+          const formatted = formatProductToFirestore({
+            productId: item.productId,
+            id: item.productId,
+            categoryId: 'cat-homesecurity',
+            categoryName: 'Home Security',
+            category: 'Home Security',
+            subCategory: 'Audio Door Phone',
+            productType: 'Single Floor Kit',
+            itemType: item.itemType,
+            brand: item.brand,
+            brandId: 'brand-yashicom',
+            name: item.name,
+            productName: item.name,
+            model: item.model,
+            variant: item.variant,
+            specification: item.specifications,
+            specifications: item.specifications,
+            description: item.description,
+            basePrice: item.basePrice,
+            price: item.basePrice,
+            unitType: item.unitType,
+            gstRate: effectiveGst,
+            gstPercent: effectiveGst,
+            finalPrice: finalPrice,
+            finalCustomerPrice: finalPrice,
+            imageUrl: item.imageUrl || '',
+            active: true,
+            isActive: true,
+            stock: 15,
+            currentStock: 15,
+            minStockLevel: 5,
+            stockStatus: 'In Stock'
+          });
+          batch.set(docRef, sanitizeForFirestore(formatted), { merge: true });
+        }
+      }
+
+      await batch.commit();
+      console.log('Catalog products successfully seeded into Cloud Firestore.');
+    }
+  } catch (err) {
+    console.warn('Notice seeding catalog products:', err);
+  }
+}
+
+export function subscribeToAMCSubscriptions(
+  onData: (subscriptions: AMCSubscription[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.AMC_SUBSCRIPTIONS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => normalizeAMCSubscriptionFromFirestore(d.data(), d.id));
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onData(list);
+    },
+    (err) => {
+      console.warn('AMC Subscriptions onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function fetchAMCSubscriptionsFromFirestore(): Promise<AMCSubscription[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.AMC_SUBSCRIPTIONS);
+    const snap = await getDocs(colRef);
+    const list = snap.docs.map((d) => normalizeAMCSubscriptionFromFirestore(d.data(), d.id));
+    list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return list;
+  } catch (err) {
+    console.error('Error fetching AMC subscriptions:', err);
+    return [];
+  }
+}
+
+export async function saveAMCSubscriptionToFirestore(sub: Partial<AMCSubscription>): Promise<AMCSubscription> {
+  const id = sub.id || `AMC-${Date.now()}`;
+  const docRef = doc(db, COLLECTIONS.AMC_SUBSCRIPTIONS, id);
+  const formatted = formatAMCSubscriptionToFirestore({ ...sub, id });
+  await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+  return normalizeAMCSubscriptionFromFirestore(formatted, id);
+}
+
+export async function updateAMCSubscriptionStatusInFirestore(
+  subId: string, 
+  status: AMCSubscriptionStatus,
+  notes?: string
+): Promise<void> {
+  const docRef = doc(db, COLLECTIONS.AMC_SUBSCRIPTIONS, subId);
+  const updateData: Record<string, any> = {
+    status,
+    updatedAt: new Date().toISOString()
+  };
+  if (notes !== undefined) {
+    updateData.notes = notes;
+  }
+  await updateDoc(docRef, sanitizeForFirestore(updateData));
+}
+
+export function subscribeToAMCVisits(
+  onData: (visits: AMCVisit[]) => void,
+  onError?: (err: any) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTIONS.AMC_VISITS);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => normalizeAMCVisitFromFirestore(d.data(), d.id));
+      list.sort((a, b) => new Date(b.scheduledDate).getTime() - new Date(a.scheduledDate).getTime());
+      onData(list);
+    },
+    (err) => {
+      console.warn('AMC Visits onSnapshot notice:', err?.message || err);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function fetchAMCVisitsFromFirestore(): Promise<AMCVisit[]> {
+  try {
+    const colRef = collection(db, COLLECTIONS.AMC_VISITS);
+    const snap = await getDocs(colRef);
+    const list = snap.docs.map((d) => normalizeAMCVisitFromFirestore(d.data(), d.id));
+    list.sort((a, b) => new Date(b.scheduledDate).getTime() - new Date(a.scheduledDate).getTime());
+    return list;
+  } catch (err) {
+    console.error('Error fetching AMC visits:', err);
+    return [];
+  }
+}
+
+export async function saveAMCVisitToFirestore(visit: Partial<AMCVisit>): Promise<AMCVisit> {
+  const id = visit.id || `VISIT-${Date.now()}`;
+  const docRef = doc(db, COLLECTIONS.AMC_VISITS, id);
+  const formatted = formatAMCVisitToFirestore({ ...visit, id });
+  await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+  return normalizeAMCVisitFromFirestore(formatted, id);
+}
+
+export async function completeAMCVisitInFirestore(
+  visitId: string,
+  completionDetails: {
+    technicianRemarks?: string;
+    checklist?: { item: string; done: boolean }[];
+    completedDate?: string;
+  },
+  subscription?: AMCSubscription
+): Promise<{ updatedVisit: AMCVisit; updatedSubscription?: AMCSubscription }> {
+  const completedDate = completionDetails.completedDate || new Date().toISOString();
+  const visitRef = doc(db, COLLECTIONS.AMC_VISITS, visitId);
+  
+  const visitSnap = await getDoc(visitRef);
+  const existingVisitData = visitSnap.exists() ? normalizeAMCVisitFromFirestore(visitSnap.data(), visitId) : null;
+
+  const updateVisitData: Record<string, any> = {
+    status: 'Completed',
+    completedDate,
+    technicianRemarks: completionDetails.technicianRemarks || 'Service inspection completed successfully.',
+    checklist: completionDetails.checklist || [],
+    updatedAt: new Date().toISOString()
+  };
+
+  await updateDoc(visitRef, sanitizeForFirestore(updateVisitData));
+
+  const updatedVisit: AMCVisit = existingVisitData
+    ? { ...existingVisitData, ...updateVisitData }
+    : {
+        id: visitId,
+        subscriptionId: subscription?.id || '',
+        customerId: subscription?.customerId || '',
+        customerName: subscription?.customerName || '',
+        customerPhone: subscription?.customerPhone || '',
+        serviceAddress: subscription?.serviceAddress || '',
+        category: subscription?.category || 'CCTV',
+        visitType: 'Routine Service',
+        scheduledDate: completedDate.split('T')[0],
+        status: 'Completed',
+        completedDate,
+        technicianRemarks: updateVisitData.technicianRemarks,
+        checklist: updateVisitData.checklist,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+
+  let updatedSubscription: AMCSubscription | undefined = undefined;
+
+  // Resolve target subscription if not passed
+  let targetSub = subscription;
+  if (!targetSub && updatedVisit.subscriptionId) {
+    const subSnap = await getDoc(doc(db, COLLECTIONS.AMC_SUBSCRIPTIONS, updatedVisit.subscriptionId));
+    if (subSnap.exists()) {
+      targetSub = normalizeAMCSubscriptionFromFirestore(subSnap.data(), updatedVisit.subscriptionId);
+    }
+  }
+
+  // Auto-update Subscription visits quota & next routine service due date
+  if (targetSub && targetSub.id) {
+    const newVisitsUsed = (targetSub.visitsUsed || 0) + 1;
+    const newVisitsRemaining = Math.max(0, (targetSub.totalVisits || 0) - newVisitsUsed);
+    
+    // Calculate next service due date: add frequency months to completedDate
+    const freqMonths = targetSub.routineFrequencyMonths || targetSub.routineServiceFrequencyMonths || 3;
+    const nextDueDate = new Date(completedDate);
+    nextDueDate.setMonth(nextDueDate.getMonth() + freqMonths);
+    const nextServiceDueStr = nextDueDate.toISOString().split('T')[0];
+
+    const subRef = doc(db, COLLECTIONS.AMC_SUBSCRIPTIONS, targetSub.id);
+    const subUpdates = {
+      visitsUsed: newVisitsUsed,
+      visitsRemaining: newVisitsRemaining,
+      nextServiceDue: nextServiceDueStr,
+      updatedAt: new Date().toISOString()
+    };
+    await updateDoc(subRef, sanitizeForFirestore(subUpdates));
+
+    updatedSubscription = {
+      ...targetSub,
+      ...subUpdates
+    };
+  }
+
+  return { updatedVisit, updatedSubscription };
+}
+
+
+

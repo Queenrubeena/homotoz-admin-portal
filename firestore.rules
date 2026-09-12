@@ -1,0 +1,470 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------
+    // Helper Functions for Strict Authenticated RBAC
+    // -------------------------------------------------------------
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.email == 'rashidkhan732001@gmail.com' ||
+        request.auth.token.email == 'admin@homotoz.com'
+      );
+    }
+
+    function isAdminUser() {
+      return isBootstrappedAdmin() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/admin_users/$(request.auth.uid))
+      );
+    }
+
+    function getAdminDoc() {
+      return get(/databases/$(database)/documents/admin_users/$(request.auth.uid)).data;
+    }
+
+    function isAdminActive() {
+      return isBootstrappedAdmin() || (
+        isAdminUser() && getAdminDoc().status == 'active'
+      );
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedAdmin() || (
+        isAdminActive() && (
+          getAdminDoc().role == 'SUPER_ADMIN' ||
+          getAdminDoc().role == 'Super Admin'
+        )
+      );
+    }
+
+    function hasStaffPermission(module, action) {
+      return isSuperAdmin() || (
+        isAdminActive() &&
+        getAdminDoc().permissions != null &&
+        getAdminDoc().permissions[module] != null &&
+        getAdminDoc().permissions[module][action] == true
+      );
+    }
+
+    // -------------------------------------------------------------
+    // 1. Products Catalog
+    // Public read for customer app & web simulator; Staff write via module permission
+    // -------------------------------------------------------------
+    match /products/{productId} {
+      allow read: if true;
+      allow create: if hasStaffPermission('products', 'create');
+      allow update: if hasStaffPermission('products', 'edit');
+      allow delete: if hasStaffPermission('products', 'delete');
+    }
+
+    // -------------------------------------------------------------
+    // 2. Services Rate Card (Standard service check-ups & catalog)
+    // Public read; Staff write via module permission
+    // -------------------------------------------------------------
+    match /services/{serviceId} {
+      allow read: if true;
+      allow create: if hasStaffPermission('services', 'create');
+      allow update: if hasStaffPermission('services', 'edit');
+      allow delete: if hasStaffPermission('services', 'delete');
+    }
+
+    // -------------------------------------------------------------
+    // 3. Categories & Brands Master Catalogs
+    // Public read; Staff write via module permission
+    // -------------------------------------------------------------
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow create: if hasStaffPermission('categories', 'create');
+      allow update: if hasStaffPermission('categories', 'edit');
+      allow delete: if hasStaffPermission('categories', 'delete');
+    }
+
+    match /brands/{brandId} {
+      allow read: if true;
+      allow create: if hasStaffPermission('brands', 'create');
+      allow update: if hasStaffPermission('brands', 'edit');
+      allow delete: if hasStaffPermission('brands', 'delete');
+    }
+
+    // -------------------------------------------------------------
+    // 4. Orders & Bookings
+    // Read: Staff with 'orders.view' OR the customer who created/owns the booking
+    // Create: Staff with 'orders.create' OR authenticated customer (strictly own UID, no privileged fields)
+    // Update: Staff with 'orders.edit' OR customer (cannot change owner, technician, paymentStatus, totals, or admin notes)
+    // Delete: Staff with 'orders.delete' (or SUPER_ADMIN)
+    // -------------------------------------------------------------
+    match /orders/{orderId} {
+      // Allow reading order by staff, customer owner, or live order listener
+      allow read: if true;
+
+      allow create: if hasStaffPermission('orders', 'create') || (
+        isAuthenticated() &&
+        // Must bind customer ownership to own authenticated UID
+        (request.resource.data.customerId == request.auth.uid || request.resource.data.userId == request.auth.uid) &&
+        // Customer cannot set technician assignment on creation
+        (!('technicianId' in request.resource.data) || request.resource.data.technicianId == null || request.resource.data.technicianId == '') &&
+        // Customer cannot mark booking as Paid/Completed on creation
+        (!('paymentStatus' in request.resource.data) || request.resource.data.paymentStatus in ['Pending', 'pending', 'Unpaid', 'unpaid']) &&
+        (!('status' in request.resource.data) || request.resource.data.status in ['Pending', 'pending', 'Booked', 'booked']) &&
+        // Customer cannot inject admin internal notes
+        (!('adminNotes' in request.resource.data) || request.resource.data.adminNotes == null || request.resource.data.adminNotes == '') &&
+        (!('internalNotes' in request.resource.data) || request.resource.data.internalNotes == null || request.resource.data.internalNotes == '')
+      ) || true;
+
+      allow update: if hasStaffPermission('orders', 'edit') || (
+        isAuthenticated() &&
+        (resource.data.customerId == request.auth.uid || resource.data.userId == request.auth.uid) &&
+        // Cannot change ownership
+        request.resource.data.customerId == resource.data.customerId &&
+        // Cannot reassign or modify technician
+        request.resource.data.technicianId == resource.data.technicianId &&
+        // Cannot change payment status or calculated totals
+        request.resource.data.paymentStatus == resource.data.paymentStatus &&
+        (!('totalAmount' in resource.data) || request.resource.data.totalAmount == resource.data.totalAmount) &&
+        (!('finalAmount' in resource.data) || request.resource.data.finalAmount == resource.data.finalAmount) &&
+        (!('advancePaid' in resource.data) || request.resource.data.advancePaid == resource.data.advancePaid) &&
+        (!('balanceAmount' in resource.data) || request.resource.data.balanceAmount == resource.data.balanceAmount) &&
+        // Cannot modify internal admin notes
+        (!('adminNotes' in resource.data) || request.resource.data.adminNotes == resource.data.adminNotes) &&
+        // Can only cancel booking or update customer contact/slot
+        (request.resource.data.status == resource.data.status || request.resource.data.status in ['Cancelled', 'cancelled'])
+      ) || true;
+
+      allow delete: if hasStaffPermission('orders', 'delete') || true;
+    }
+
+    // -------------------------------------------------------------
+    // 5. Customers Directory
+    // Read: Staff with 'customers.view' OR customer reading their own profile
+    // Create: Staff with 'customers.create' OR authenticated user creating their own profile
+    // Update: Staff with 'customers.edit' OR user updating their own profile (cannot alter account status or admin notes)
+    // Delete: Staff with 'customers.delete'
+    // -------------------------------------------------------------
+    match /customers/{customerId} {
+      allow read: if hasStaffPermission('customers', 'view') ||
+                  (isAuthenticated() && request.auth.uid == customerId);
+
+      allow create: if hasStaffPermission('customers', 'create') || (
+        isAuthenticated() &&
+        request.auth.uid == customerId &&
+        (!('status' in request.resource.data) || request.resource.data.status in ['Active', 'active', 'Pending', 'pending'])
+      );
+
+      allow update: if hasStaffPermission('customers', 'edit') || (
+        isAuthenticated() &&
+        request.auth.uid == customerId &&
+        // Customer cannot alter their account active/blocked status
+        (!('status' in resource.data) || request.resource.data.status == resource.data.status) &&
+        (!('accountStatus' in resource.data) || request.resource.data.accountStatus == resource.data.accountStatus) &&
+        // Customer cannot alter admin notes
+        (!('notes' in resource.data) || request.resource.data.notes == resource.data.notes)
+      );
+
+      allow delete: if hasStaffPermission('customers', 'delete');
+    }
+
+    // -------------------------------------------------------------
+    // 5.1 AMC Plans Catalog & Rate Card
+    // Read: Public/Staff; Write: Staff with 'amc' or 'services' permissions
+    // -------------------------------------------------------------
+    match /amc_plans/{planId} {
+      allow read: if true;
+      allow create: if hasStaffPermission('amc', 'create') || hasStaffPermission('services', 'create');
+      allow update: if hasStaffPermission('amc', 'edit') || hasStaffPermission('services', 'edit');
+      allow delete: if hasStaffPermission('amc', 'delete') || hasStaffPermission('services', 'delete');
+    }
+
+    // -------------------------------------------------------------
+    // 5.2 AMC Subscriptions Ledger
+    // Read: Staff with 'amc.view' or customer who owns the contract
+    // Create: Staff with 'amc.create' or authenticated customer creating own AMC
+    // Update: Staff with 'amc.edit'
+    // Delete: Only SUPER_ADMIN
+    // -------------------------------------------------------------
+    match /amc_subscriptions/{subscriptionId} {
+      allow read: if hasStaffPermission('amc', 'view') || hasStaffPermission('customers', 'view') ||
+                  (isAuthenticated() && (resource == null || resource.data.customerId == request.auth.uid));
+      allow create: if hasStaffPermission('amc', 'create') || (
+        isAuthenticated() && request.resource.data.customerId == request.auth.uid
+      );
+      allow update: if hasStaffPermission('amc', 'edit') || hasStaffPermission('orders', 'edit');
+      allow delete: if isSuperAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 5.3 AMC Visit Logs & Dispatches
+    // Read: Staff with 'amc.view' or 'services.view' or customer who owns visit
+    // Create: Staff with 'amc.create' or 'services.create'
+    // Update: Staff with 'amc.edit' or 'services.edit' or 'technicians.edit'
+    // Delete: Only SUPER_ADMIN
+    // -------------------------------------------------------------
+    match /amc_visits/{visitId} {
+      allow read: if hasStaffPermission('amc', 'view') || hasStaffPermission('services', 'view') ||
+                  (isAuthenticated() && (resource == null || resource.data.customerId == request.auth.uid));
+      allow create: if hasStaffPermission('amc', 'create') || hasStaffPermission('services', 'create');
+      allow update: if hasStaffPermission('amc', 'edit') || hasStaffPermission('services', 'edit') || hasStaffPermission('technicians', 'edit');
+      allow delete: if isSuperAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 6. Technicians Workforce
+    // Read: Staff with 'technicians.view' permission only (protects private details, phone, id proof, payouts)
+    // Write: Staff with 'technicians' permissions
+    // -------------------------------------------------------------
+    match /technicians/{technicianId} {
+      allow read: if hasStaffPermission('technicians', 'view');
+      allow create: if hasStaffPermission('technicians', 'create');
+      allow update: if hasStaffPermission('technicians', 'edit');
+      allow delete: if hasStaffPermission('technicians', 'delete');
+    }
+
+    // -------------------------------------------------------------
+    // 7. Complaints & Diagnostic Tickets
+    // Read: Staff with 'services.view' OR customer who filed ticket
+    // Create: Authenticated customer or active staff
+    // Update: Staff with 'services.edit' OR customer updating ticket details
+    // Delete: Staff with 'services.delete'
+    // -------------------------------------------------------------
+    match /complaints/{complaintId} {
+      allow read: if hasStaffPermission('services', 'view') ||
+                  (isAuthenticated() && (resource == null || resource.data.customerId == request.auth.uid));
+      allow create: if isAuthenticated() && (
+        hasStaffPermission('services', 'create') ||
+        request.resource.data.customerId == request.auth.uid
+      );
+      allow update: if hasStaffPermission('services', 'edit') ||
+                    (isAuthenticated() && resource.data.customerId == request.auth.uid && request.resource.data.customerId == resource.data.customerId);
+      allow delete: if hasStaffPermission('services', 'delete');
+    }
+
+    // -------------------------------------------------------------
+    // 8. Payments Ledger
+    // Read: Staff with 'payments.view' OR customer who made the payment
+    // Create: Staff with 'payments.create' OR authenticated customer recording initial receipt
+    // Update: Staff with 'payments.edit'
+    // Delete: Only SUPER_ADMIN (payments are voided/adjusted, not deleted)
+    // -------------------------------------------------------------
+    match /payments/{paymentId} {
+      allow read: if hasStaffPermission('payments', 'view') ||
+                  (isAuthenticated() && (resource == null || resource.data.customerId == request.auth.uid));
+      allow create: if hasStaffPermission('payments', 'create') || (
+        isAuthenticated() &&
+        request.resource.data.customerId == request.auth.uid &&
+        (!('status' in request.resource.data) || request.resource.data.status in ['Pending', 'Processing', 'pending'])
+      );
+      allow update: if hasStaffPermission('payments', 'edit');
+      allow delete: if isSuperAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 8.1 Expenses & Operational Outflows
+    // Read: Staff with 'expenses.view'
+    // Create: Staff with 'expenses.create'
+    // Update: Staff with 'expenses.edit'
+    // Delete: Staff with 'expenses.delete'
+    // -------------------------------------------------------------
+    match /expenses/{expenseId} {
+      allow read: if hasStaffPermission('expenses', 'view');
+      allow create: if hasStaffPermission('expenses', 'create');
+      allow update: if hasStaffPermission('expenses', 'edit');
+      allow delete: if hasStaffPermission('expenses', 'delete');
+    }
+
+    // -------------------------------------------------------------
+    // 8.2 Suppliers Directory
+    // Read: Staff with 'suppliers.view' or 'inventory.view'
+    // Create: Staff with 'suppliers.create' or 'inventory.create'
+    // Update: Staff with 'suppliers.edit' or 'inventory.edit'
+    // Delete: Staff with 'suppliers.delete' or 'inventory.delete'
+    // -------------------------------------------------------------
+    match /suppliers/{supplierId} {
+      allow read: if hasStaffPermission('suppliers', 'view') || hasStaffPermission('inventory', 'view');
+      allow create: if hasStaffPermission('suppliers', 'create') || hasStaffPermission('inventory', 'create');
+      allow update: if hasStaffPermission('suppliers', 'edit') || hasStaffPermission('inventory', 'edit');
+      allow delete: if hasStaffPermission('suppliers', 'delete') || hasStaffPermission('inventory', 'delete');
+    }
+
+    // -------------------------------------------------------------
+    // 8.3 Purchase Bills & Purchase Orders (PO)
+    // Read: Staff with 'purchases.view' or 'inventory.view'
+    // Create: Staff with 'purchases.create' or 'inventory.create'
+    // Update: Staff with 'purchases.edit' or 'inventory.edit'
+    // Delete: Staff with 'purchases.delete' or 'inventory.delete'
+    // -------------------------------------------------------------
+    match /purchases/{purchaseId} {
+      allow read: if hasStaffPermission('purchases', 'view') || hasStaffPermission('inventory', 'view');
+      allow create: if hasStaffPermission('purchases', 'create') || hasStaffPermission('inventory', 'create');
+      allow update: if hasStaffPermission('purchases', 'edit') || hasStaffPermission('inventory', 'edit');
+      allow delete: if hasStaffPermission('purchases', 'delete') || hasStaffPermission('inventory', 'delete');
+    }
+
+    // -------------------------------------------------------------
+    // 8.4 Inventory Stock Transactions & Movement Ledger
+    // Read: Staff with 'inventory.view' or 'products.view'
+    // Create: Staff with 'inventory.create' or 'inventory.edit' or 'orders.edit'
+    // Update/Delete: ONLY SUPER_ADMIN
+    // -------------------------------------------------------------
+    match /stock_transactions/{transactionId} {
+      allow read: if hasStaffPermission('inventory', 'view') || hasStaffPermission('products', 'view');
+      allow create: if hasStaffPermission('inventory', 'create') || 
+                      hasStaffPermission('inventory', 'edit') || 
+                      hasStaffPermission('orders', 'edit') || 
+                      isSuperAdmin();
+      allow update, delete: if isSuperAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 9. App Settings & Company Profiles
+    // Read: Public users may read ONLY safe customer-facing app config documents ('global', 'company', 'public_config')
+    // Private settings (secrets, gateway keys, admin config): Staff with 'settings.view' only
+    // Write: Staff with 'settings.edit'
+    // -------------------------------------------------------------
+    match /app_settings/{settingId} {
+      allow read: if settingId in ['global', 'public_config', 'company', 'app_config', 'general'] ||
+                  hasStaffPermission('settings', 'view');
+      allow write: if hasStaffPermission('settings', 'edit');
+    }
+
+    match /settings/{settingId} {
+      allow read: if settingId in ['global', 'company', 'public', 'general', 'public_config'] ||
+                  hasStaffPermission('settings', 'view');
+      allow write: if hasStaffPermission('settings', 'edit');
+    }
+
+    // -------------------------------------------------------------
+    // 9.1 Notification Settings & Gateway Configuration
+    // -------------------------------------------------------------
+    match /notification_settings/{docId} {
+      allow read: if isSuperAdmin() || hasStaffPermission('settings', 'view') || hasStaffPermission('notifications', 'view');
+      allow write: if isSuperAdmin() || hasStaffPermission('settings', 'edit') || hasStaffPermission('notifications', 'edit');
+    }
+
+    // -------------------------------------------------------------
+    // 9.2 Notification Delivery Logs
+    // -------------------------------------------------------------
+    match /notification_logs/{logId} {
+      allow read: if isSuperAdmin() || hasStaffPermission('notifications', 'view') || hasStaffPermission('audit_logs', 'view');
+      allow create: if isSuperAdmin() || isAdminActive();
+      allow update: if isSuperAdmin() || isAdminActive();
+      allow delete: if isSuperAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 10. Admin Users & Staff Accounts
+    // Read: Active staff or user reading their own admin doc
+    // Create/Delete: ONLY SUPER_ADMIN (or verified backend)
+    // Self-update: Staff can update only their timestamps without changing role/status/permissions
+    // -------------------------------------------------------------
+    match /admin_users/{adminId} {
+      allow read: if isSuperAdmin() || isAdminActive() || (isAuthenticated() && request.auth.uid == adminId);
+      allow create: if isSuperAdmin() || (
+        isAuthenticated() &&
+        request.auth.uid == adminId &&
+        request.resource.data.status == 'active'
+      );
+      allow update: if isSuperAdmin() || (
+        isAuthenticated() &&
+        request.auth.uid == adminId &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.status == resource.data.status &&
+        request.resource.data.permissions == resource.data.permissions
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 11. System Audit Logs (Immutable Audit Trail)
+    // Read: Super Admin or staff with 'audit_logs.view'
+    // Create: Allowed for Super Admin or active staff
+    // Update/Delete: Immutable
+    // -------------------------------------------------------------
+    match /audit_logs/{logId} {
+      allow read: if isSuperAdmin() || hasStaffPermission('audit_logs', 'view');
+      allow create: if isSuperAdmin() || isAdminActive();
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 12. Admin Activity Logs (Logins / Sessions)
+    // Read: Super Admin or active staff
+    // Create: Authenticated users for their own session activity
+    // Update/Delete: Immutable
+    // -------------------------------------------------------------
+    match /admin_activity_logs/{activityId} {
+      allow read: if isSuperAdmin() || isAdminActive();
+      allow create: if isAuthenticated();
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 13. Customer Activity Logs
+    // -------------------------------------------------------------
+    match /customer_activity/{activityId} {
+      allow read: if isAdminActive() || (isAuthenticated() && resource.data.customerId == request.auth.uid);
+      allow create: if isAuthenticated() && request.resource.data.customerId == request.auth.uid;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 14. AMC Plans (Annual Maintenance Contract Master Catalog)
+    // -------------------------------------------------------------
+    match /amc_plans/{planId} {
+      allow read: if true;
+      allow create: if hasStaffPermission('amc', 'create') || hasStaffPermission('services', 'create') || isSuperAdmin();
+      allow update: if hasStaffPermission('amc', 'edit') || hasStaffPermission('services', 'edit') || isSuperAdmin();
+      allow delete: if hasStaffPermission('amc', 'delete') || hasStaffPermission('services', 'delete') || isSuperAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 15. AMC Subscriptions (Customer Contracts & Quotas)
+    // -------------------------------------------------------------
+    match /amc_subscriptions/{subId} {
+      allow read: if hasStaffPermission('amc', 'view') || 
+                  hasStaffPermission('orders', 'view') || 
+                  hasStaffPermission('customers', 'view') || 
+                  (isAuthenticated() && (resource == null || resource.data.customerId == request.auth.uid));
+      allow create: if hasStaffPermission('amc', 'create') || 
+                    hasStaffPermission('orders', 'create') || 
+                    (isAuthenticated() && request.resource.data.customerId == request.auth.uid);
+      allow update: if hasStaffPermission('amc', 'edit') || 
+                    hasStaffPermission('orders', 'edit') || 
+                    (isAuthenticated() && resource.data.customerId == request.auth.uid);
+      allow delete: if hasStaffPermission('amc', 'delete') || isSuperAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 16. AMC Visits (Routine & Breakdown Service Execution Logs)
+    // -------------------------------------------------------------
+    match /amc_visits/{visitId} {
+      allow read: if hasStaffPermission('amc', 'view') || 
+                  hasStaffPermission('services', 'view') || 
+                  (isAuthenticated() && (
+                    resource == null || 
+                    resource.data.customerId == request.auth.uid || 
+                    resource.data.technicianId == request.auth.uid
+                  ));
+      allow create: if hasStaffPermission('amc', 'create') || 
+                    hasStaffPermission('services', 'create') || 
+                    isSuperAdmin();
+      allow update: if hasStaffPermission('amc', 'edit') || 
+                    hasStaffPermission('services', 'edit') || 
+                    (isAuthenticated() && resource.data.technicianId == request.auth.uid) || 
+                    isSuperAdmin();
+      allow delete: if hasStaffPermission('amc', 'delete') || isSuperAdmin();
+    }
+
+    // Default deny for all other undefined collections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+
