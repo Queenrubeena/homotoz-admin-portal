@@ -111,7 +111,9 @@ async function callOrderApi<T>(endpointPath: string, body: Record<string, any>):
     console.warn(`[AdminOrderApi] Calling ${fullUrl} without Bearer token (auth.currentUser is null).`);
   }
 
-  console.log(`[AdminOrderApi] Invoking: POST ${fullUrl}`);
+  console.log(`[AdminOrderApi] Request Method: POST`);
+  console.log(`[AdminOrderApi] Request URL: ${fullUrl}`);
+  console.log(`[AdminOrderApi] Request Payload:`, body);
 
   let response: Response;
   try {
@@ -133,10 +135,13 @@ async function callOrderApi<T>(endpointPath: string, body: Record<string, any>):
     responseData = { raw: responseText };
   }
 
-  console.log(`[AdminOrderApi] Response from ${fullUrl}: HTTP ${response.status}`, responseData);
+  console.log(`[AdminOrderApi] Response URL: ${fullUrl}`);
+  console.log(`[AdminOrderApi] HTTP Status: ${response.status} ${response.statusText}`);
+  console.log(`[AdminOrderApi] Response Body:`, responseData);
 
   if (!response.ok) {
-    const errorMsg = responseData?.error || `HTTP ${response.status}: Failed to execute admin order mutation`;
+    const errorMsg = responseData?.error || responseData?.message || `HTTP ${response.status} (${response.statusText || 'Error'}): Failed to execute admin order mutation at ${fullUrl}`;
+    console.error(`[AdminOrderApi] Mutation failed at ${fullUrl} [HTTP ${response.status}]:`, errorMsg);
     const err = new Error(errorMsg);
     (err as any).status = response.status;
     (err as any).code = responseData?.code || response.status;

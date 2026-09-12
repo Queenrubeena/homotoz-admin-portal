@@ -1512,12 +1512,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         });
       } catch (e: any) {
         console.error('Error updating order status via Cloud Run API:', e);
-        // If privileged API failed, fall back to direct Web SDK write with descriptive warning
-        try {
-          await saveOrderToFirestore(updatedTarget);
-        } catch (fallbackErr) {
-          console.error('Fallback saveOrderToFirestore also failed:', fallbackErr);
-        }
+        addToast('error', 'Status Update Failed', e?.message || 'Failed to update order status via API');
       }
     }
   };
@@ -1574,7 +1569,9 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     const now = new Date();
     const formattedDate = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
     const targetOrder = orders.find((o) => o.id === orderId);
-    if (!targetOrder) return;
+    if (!targetOrder) {
+      throw new Error(`Order ${orderId} not found`);
+    }
 
     const targetTech = technicians.find((t) => t.id === technicianId);
     const techName = technicianName || targetTech?.name || 'Technician';
@@ -1584,7 +1581,29 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     const previousTechName = targetOrder.technicianName;
     const isReassignment = !!previousTechId && previousTechId !== technicianId;
 
-    // 1. Update Order
+    console.log(`[AdminDataContext] assignOrderTechnician triggered: Order=${orderId}, Tech=${technicianId} (${techName}), Reassign=${isReassignment}`);
+
+    // 1. Dispatch through authenticated Cloud Run backend API first
+    // Strictly NO direct Firestore mutation fallback for admin order mutations
+    let apiResponse;
+    try {
+      apiResponse = await apiAssignOrderTechnician({
+        orderId,
+        technicianId,
+        technicianName: techName,
+        technicianPhone: techPhone,
+        technicianPhotoUrl: techPhotoUrl,
+        reason
+      });
+      console.log(`[AdminDataContext] assignOrderTechnician API success:`, apiResponse);
+    } catch (apiErr: any) {
+      console.error(`[AdminDataContext] assignOrderTechnician API failed for Order ${orderId}:`, apiErr);
+      const errorMsg = apiErr?.message || `Failed to assign technician via backend API (${apiErr?.status || 'network error'})`;
+      addToast('error', 'Technician Assignment Failed', errorMsg);
+      throw apiErr;
+    }
+
+    // 2. Once backend mutation succeeds, update local Order state
     const nextOrderStatus: Order['status'] = 
       targetOrder.status === 'Pending' || targetOrder.status === 'Confirmed' 
         ? 'Technician Assigned' 
@@ -1614,7 +1633,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     setOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
 
-    // 2. Update Technicians
+    // 3. Update Technicians state
     let updatedPrevTech: Technician | null = null;
     let updatedNewTech: Technician | null = null;
 
@@ -1657,48 +1676,27 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       `${techName} ${isReassignment ? 'reassigned to' : 'assigned to'} Order ${orderId}.`
     );
 
-    // 3. Persist to Firestore & Log Audit
-    try {
-      console.log(`[AdminDataContext] Dispatching technician assignment for order ${orderId} via authenticated Cloud Run API...`);
-      try {
-        await apiAssignOrderTechnician({
-          orderId,
-          technicianId,
-          technicianName: techName,
-          technicianPhone: techPhone,
-          technicianPhotoUrl: techPhotoUrl,
-          reason
-        });
-      } catch (apiErr) {
-        console.error('Error assigning technician via Cloud Run API:', apiErr);
-        // Fallback to saveOrderToFirestore if API fails
-        await saveOrderToFirestore(updatedOrder);
-      }
+    if (updatedNewTech) await saveTechnicianToFirestore(updatedNewTech).catch((e) => console.warn('Tech save deferred:', e));
+    if (updatedPrevTech) await saveTechnicianToFirestore(updatedPrevTech).catch((e) => console.warn('Prev tech save deferred:', e));
 
-      if (updatedNewTech) await saveTechnicianToFirestore(updatedNewTech);
-      if (updatedPrevTech) await saveTechnicianToFirestore(updatedPrevTech);
+    // Automated notification to customer about technician assignment
+    triggerTechnicianAssignedNotification(
+      updatedOrder,
+      targetTech || ({ id: technicianId, name: techName, phone: techPhone } as any)
+    ).catch((err) => console.warn('Technician assignment notification dispatch deferred:', err));
 
-      // Automated notification to customer about technician assignment
-      triggerTechnicianAssignedNotification(
-        updatedOrder,
-        targetTech || ({ id: technicianId, name: techName, phone: techPhone } as any)
-      ).catch((err) => console.warn('Technician assignment notification dispatch deferred:', err));
-
-      await logAuditEvent({
-        module: 'orders',
-        actionType: isReassignment ? 'TECHNICIAN_REASSIGNED' : 'TECHNICIAN_ASSIGNED',
-        targetId: orderId,
-        targetName: targetOrder.customerName,
-        description: isReassignment
-          ? `Reassigned order ${orderId} from technician ${previousTechName || previousTechId} to ${techName} (${technicianId}). Reason: ${reason || 'Operational reassignment'}`
-          : `Assigned technician ${techName} (${technicianId}) to order ${orderId}`,
-        beforeState: { technicianId: previousTechId, technicianName: previousTechName, orderStatus: targetOrder.status },
-        afterState: { technicianId, technicianName: techName, orderStatus: nextOrderStatus },
-        metadata: { orderId, previousTechId, previousTechName, newTechnicianId: technicianId, newTechnicianName: techName, reason }
-      });
-    } catch (err) {
-      console.error('Error persisting technician assignment:', err);
-    }
+    await logAuditEvent({
+      module: 'orders',
+      actionType: isReassignment ? 'TECHNICIAN_REASSIGNED' : 'TECHNICIAN_ASSIGNED',
+      targetId: orderId,
+      targetName: targetOrder.customerName,
+      description: isReassignment
+        ? `Reassigned order ${orderId} from technician ${previousTechName || previousTechId} to ${techName} (${technicianId}). Reason: ${reason || 'Operational reassignment'}`
+        : `Assigned technician ${techName} (${technicianId}) to order ${orderId}`,
+      beforeState: { technicianId: previousTechId, technicianName: previousTechName, orderStatus: targetOrder.status },
+      afterState: { technicianId, technicianName: techName, orderStatus: nextOrderStatus },
+      metadata: { orderId, previousTechId, previousTechName, newTechnicianId: technicianId, newTechnicianName: techName, reason }
+    }).catch((e) => console.warn('Audit log deferred:', e));
   };
 
   const unassignOrderTechnician = async (orderId: string, reason?: string) => {
@@ -1710,6 +1708,25 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     const previousTechId = targetOrder.technicianId;
     const previousTechName = targetOrder.technicianName;
 
+    console.log(`[AdminDataContext] unassignOrderTechnician triggered: Order=${orderId}, PreviousTech=${previousTechId}`);
+
+    // 1. Dispatch through authenticated Cloud Run backend API first
+    // Strictly NO direct Firestore mutation fallback for admin order mutations
+    try {
+      await apiAssignOrderTechnician({
+        orderId,
+        technicianId: null,
+        reason
+      });
+      console.log(`[AdminDataContext] unassignOrderTechnician API success for Order ${orderId}`);
+    } catch (apiErr: any) {
+      console.error(`[AdminDataContext] unassignOrderTechnician API failed for Order ${orderId}:`, apiErr);
+      const errorMsg = apiErr?.message || `Failed to unassign technician via backend API (${apiErr?.status || 'network error'})`;
+      addToast('error', 'Technician Unassignment Failed', errorMsg);
+      throw apiErr;
+    }
+
+    // 2. Once backend mutation succeeds, update local state
     const updatedOrder: Order = {
       ...targetOrder,
       technicianId: undefined,
@@ -1752,36 +1769,18 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     addToast('warning', 'Technician Unassigned', `Removed technician from Order ${orderId}.`);
 
-    // 3. Persist to Firestore & Log Audit
-    try {
-      console.log(`[AdminDataContext] Dispatching unassignment for order ${orderId} via authenticated Cloud Run API...`);
-      try {
-        await apiAssignOrderTechnician({
-          orderId,
-          technicianId: null,
-          reason
-        });
-      } catch (apiErr) {
-        console.error('Error unassigning technician via Cloud Run API:', apiErr);
-        // Fallback to saveOrderToFirestore if API fails
-        await saveOrderToFirestore(updatedOrder);
-      }
+    if (updatedPrevTech) await saveTechnicianToFirestore(updatedPrevTech).catch((e) => console.warn('Prev tech save deferred:', e));
 
-      if (updatedPrevTech) await saveTechnicianToFirestore(updatedPrevTech);
-
-      await logAuditEvent({
-        module: 'orders',
-        actionType: 'TECHNICIAN_UNASSIGNED',
-        targetId: orderId,
-        targetName: targetOrder.customerName,
-        description: `Unassigned technician ${previousTechName || previousTechId} from order ${orderId}. Reason: ${reason || 'Manual unassignment'}`,
-        beforeState: { technicianId: previousTechId, technicianName: previousTechName },
-        afterState: { technicianId: null, technicianName: null, orderStatus: updatedOrder.status },
-        metadata: { orderId, previousTechId, previousTechName, reason }
-      });
-    } catch (err) {
-      console.error('Error persisting unassignment:', err);
-    }
+    await logAuditEvent({
+      module: 'orders',
+      actionType: 'TECHNICIAN_UNASSIGNED',
+      targetId: orderId,
+      targetName: targetOrder.customerName,
+      description: `Unassigned technician ${previousTechName || previousTechId} from order ${orderId}. Reason: ${reason || 'Manual unassignment'}`,
+      beforeState: { technicianId: previousTechId, technicianName: previousTechName },
+      afterState: { technicianId: null, technicianName: null, orderStatus: updatedOrder.status },
+      metadata: { orderId, previousTechId, previousTechName, reason }
+    }).catch((e) => console.warn('Audit log deferred:', e));
   };
 
   const recordOrderPaymentTransaction = async (params: {
@@ -1868,23 +1867,16 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     try {
       console.log(`[AdminDataContext] Dispatching payment update for order ${params.orderId} via authenticated Cloud Run API...`);
-      try {
-        await apiUpdateOrderPayment({
-          orderId: params.orderId,
-          paymentStatus: updatedOrder.paymentStatus,
-          amountPaid: params.amount,
-          balanceAmount: updatedOrder.remainingDue ?? updatedOrder.balanceAmount,
-          paymentMode: params.paymentMode,
-          transactionRef: refNumber,
-          notes: params.notes,
-          collectedBy: params.collectedBy
-        });
-      } catch (apiErr) {
-        console.error('Error recording payment via Cloud Run API:', apiErr);
-        // Fallback to direct write if API route fails
-        await savePaymentToFirestore(newPayment);
-        await saveOrderToFirestore(updatedOrder);
-      }
+      await apiUpdateOrderPayment({
+        orderId: params.orderId,
+        paymentStatus: updatedOrder.paymentStatus,
+        amountPaid: params.amount,
+        balanceAmount: updatedOrder.remainingDue ?? updatedOrder.balanceAmount,
+        paymentMode: params.paymentMode,
+        transactionRef: refNumber,
+        notes: params.notes,
+        collectedBy: params.collectedBy
+      });
 
       await logAuditEvent({
         module: 'payments',
@@ -1895,8 +1887,9 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         afterState: { paymentId, orderId: params.orderId, amount: params.amount, paymentMode: params.paymentMode, reference: refNumber, collectedBy: params.collectedBy },
         metadata: { orderId: params.orderId, paymentId, amount: params.amount, paymentMode: params.paymentMode, refNumber, notes: params.notes }
       });
-    } catch (err) {
-      console.error('Error saving payment transaction:', err);
+    } catch (err: any) {
+      console.error('Error saving payment transaction via API:', err);
+      addToast('error', 'Payment API Error', err?.message || 'Failed to record payment on Cloud Run API');
     }
   };
 

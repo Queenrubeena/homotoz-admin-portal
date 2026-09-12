@@ -100,6 +100,10 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   const [assignmentNotes, setAssignmentNotes] = useState<string>('');
   const [techFilterMatchCategoryOnly, setTechFilterMatchCategoryOnly] = useState<boolean>(false);
   const [techSearchQuery, setTechSearchQuery] = useState<string>('');
+  const [isAssigningTech, setIsAssigningTech] = useState<boolean>(false);
+  const [assignTechError, setAssignTechError] = useState<string | null>(null);
+  const [isUnassigningTech, setIsUnassigningTech] = useState<boolean>(false);
+  const [unassignTechError, setUnassignTechError] = useState<string | null>(null);
 
   // Payment Modals state
   const [isRecordPaymentModalOpen, setIsRecordPaymentModalOpen] = useState(false);
@@ -332,29 +336,53 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     const targetTech = technicians.find((t) => t.id === selectedTechId);
     if (!targetTech) return;
 
-    await assignOrderTechnician(
-      activeOrderForDetail.id,
-      selectedTechId,
-      targetTech.name,
-      assignmentNotes.trim() || undefined
-    );
+    console.log(`[OrdersPage] Triggering assignOrderTechnician for Order ${activeOrderForDetail.id} to Tech ${selectedTechId} (${targetTech.name})`);
+    setIsAssigningTech(true);
+    setAssignTechError(null);
 
-    setIsAssignTechModalOpen(false);
-    setSelectedTechId('');
-    setAssignmentNotes('');
+    try {
+      await assignOrderTechnician(
+        activeOrderForDetail.id,
+        selectedTechId,
+        targetTech.name,
+        assignmentNotes.trim() || undefined
+      );
+
+      console.log(`[OrdersPage] Technician assigned successfully for Order ${activeOrderForDetail.id}`);
+      setIsAssignTechModalOpen(false);
+      setSelectedTechId('');
+      setAssignmentNotes('');
+    } catch (err: any) {
+      console.error(`[OrdersPage] Failed to assign technician for Order ${activeOrderForDetail.id}:`, err);
+      setAssignTechError(err?.message || 'Failed to assign technician via backend API');
+    } finally {
+      setIsAssigningTech(false);
+    }
   };
 
   // Handle Unassign Submit
   const handleUnassignTechnicianSubmit = async () => {
     if (!activeOrderForDetail || !activeOrderForDetail.technicianId) return;
 
-    await unassignOrderTechnician(
-      activeOrderForDetail.id,
-      unassignReason.trim() || 'Admin unassigned technician'
-    );
+    console.log(`[OrdersPage] Triggering unassignOrderTechnician for Order ${activeOrderForDetail.id}`);
+    setIsUnassigningTech(true);
+    setUnassignTechError(null);
 
-    setIsUnassignTechModalOpen(false);
-    setUnassignReason('');
+    try {
+      await unassignOrderTechnician(
+        activeOrderForDetail.id,
+        unassignReason.trim() || 'Admin unassigned technician'
+      );
+
+      console.log(`[OrdersPage] Technician unassigned successfully for Order ${activeOrderForDetail.id}`);
+      setIsUnassignTechModalOpen(false);
+      setUnassignReason('');
+    } catch (err: any) {
+      console.error(`[OrdersPage] Failed to unassign technician for Order ${activeOrderForDetail.id}:`, err);
+      setUnassignTechError(err?.message || 'Failed to unassign technician via backend API');
+    } finally {
+      setIsUnassigningTech(false);
+    }
   };
 
   // Open Record Payment Modal
@@ -848,6 +876,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                           onClick={() => {
                             setSelectedTechId(activeOrderForDetail.technicianId || '');
                             setAssignmentNotes('');
+                            setAssignTechError(null);
                             setIsAssignTechModalOpen(true);
                           }}
                           className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
@@ -858,6 +887,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                           <button
                             onClick={() => {
                               setUnassignReason('');
+                              setUnassignTechError(null);
                               setIsUnassignTechModalOpen(true);
                             }}
                             className="px-3 py-2 border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
@@ -1283,22 +1313,41 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               />
             </div>
 
+            {/* Error Feedback */}
+            {assignTechError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 space-y-1">
+                <div className="font-bold flex items-center gap-1.5 text-rose-700">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  Technician Assignment Failed
+                </div>
+                <p className="text-[11px] text-rose-700 break-words">{assignTechError}</p>
+              </div>
+            )}
+
             {/* Actions */}
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
               <button
                 type="button"
+                disabled={isAssigningTech}
                 onClick={() => setIsAssignTechModalOpen(false)}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 rounded-lg cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={!selectedTechId}
+                disabled={!selectedTechId || isAssigningTech}
                 onClick={handleAssignTechnicianSubmit}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow-sm cursor-pointer transition-colors"
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow-sm cursor-pointer transition-colors flex items-center gap-2"
               >
-                {activeOrderForDetail.technicianId ? 'Confirm Reassignment' : 'Assign & Notify Technician'}
+                {isAssigningTech ? (
+                  <>
+                    <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Assigning via API...</span>
+                  </>
+                ) : (
+                  activeOrderForDetail.technicianId ? 'Confirm Reassignment' : 'Assign & Notify Technician'
+                )}
               </button>
             </div>
           </div>
@@ -1339,20 +1388,40 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
               />
             </div>
 
+            {/* Error Feedback */}
+            {unassignTechError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 space-y-1">
+                <div className="font-bold flex items-center gap-1.5 text-rose-700">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  Unassignment Failed
+                </div>
+                <p className="text-[11px] text-rose-700 break-words">{unassignTechError}</p>
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
               <button
                 type="button"
+                disabled={isUnassigningTech}
                 onClick={() => setIsUnassignTechModalOpen(false)}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 rounded-lg cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={isUnassigningTech}
                 onClick={handleUnassignTechnicianSubmit}
-                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg shadow-sm cursor-pointer"
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow-sm cursor-pointer flex items-center gap-2"
               >
-                Confirm Unassignment
+                {isUnassigningTech ? (
+                  <>
+                    <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Removing via API...</span>
+                  </>
+                ) : (
+                  'Confirm Unassignment'
+                )}
               </button>
             </div>
           </div>
