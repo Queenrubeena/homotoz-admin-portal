@@ -132,6 +132,12 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
   const completedOrders = useMemo(() => visibleCustomerOrders.filter((o) => o.status === 'Completed'), [visibleCustomerOrders]);
 
   useEffect(() => {
+    if (orders && orders.length > 0) {
+      setLiveOrders(orders);
+    }
+  }, [orders]);
+
+  useEffect(() => {
     const unsub = subscribeToOrders(
       (items) => {
         setLiveOrders(items || []);

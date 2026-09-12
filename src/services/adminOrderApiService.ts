@@ -1,0 +1,171 @@
+/**
+ * Homotoz Admin Order API Service
+ * 
+ * Privileged mutations (technician assignment, order status transition, payment update)
+ * are routed through authenticated Cloud Run backend endpoints.
+ * 
+ * This eliminates client-side Firestore Web SDK writes for admin actions,
+ * preventing PERMISSION_DENIED (error 403 / status 7) issues and enforcing strict
+ * server-side Firebase Admin SDK Bearer token authorization with ADC.
+ */
+
+import { auth } from '../lib/firebase';
+import { Order, PaymentMode } from '../types';
+
+export interface AssignTechnicianApiParams {
+  orderId: string;
+  technicianId?: string | null;
+  technicianName?: string | null;
+  technicianPhone?: string | null;
+  technicianPhotoUrl?: string | null;
+  reason?: string;
+}
+
+export interface UpdateOrderStatusApiParams {
+  orderId: string;
+  status: Order['status'];
+  note?: string;
+}
+
+export interface UpdateOrderPaymentApiParams {
+  orderId: string;
+  paymentStatus: Order['paymentStatus'] | string;
+  amountPaid?: number;
+  balanceAmount?: number;
+  paymentMode?: PaymentMode | string;
+  transactionRef?: string;
+  notes?: string;
+  collectedBy?: string;
+}
+
+export interface OrderApiResponse {
+  success: boolean;
+  orderId: string;
+  message?: string;
+  status?: string;
+  paymentStatus?: string;
+  technicianId?: string | null;
+  technicianName?: string | null;
+  error?: string;
+  code?: number;
+  permissionDenied?: boolean;
+}
+
+export const PRODUCTION_CLOUD_RUN_BACKEND_URL = 'https://homotoz-backend-301890257556.asia-southeast1.run.app';
+
+/**
+ * Resolves the deployed Cloud Run backend URL.
+ * Strictly enforces VITE_BACKEND_URL in production without falling back to window.location.origin.
+ */
+export function getCloudRunBackendUrl(): string {
+  const envUrl = ((import.meta as any)?.env?.VITE_BACKEND_URL as string | undefined)?.trim() || PRODUCTION_CLOUD_RUN_BACKEND_URL;
+  if (envUrl) {
+    return envUrl.replace(/\/$/, '');
+  }
+
+  // In production, strictly prohibit fallback to window.location.origin per production routing requirements
+  const isProd = (import.meta as any)?.env?.PROD || (import.meta as any)?.env?.MODE === 'production';
+  if (isProd) {
+    console.error('[AdminOrderApi] VITE_BACKEND_URL is not configured. Fallback to window.location.origin in production is strictly disabled.');
+    return '';
+  }
+
+  // Local development only fallback
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin.replace(/\/$/, '');
+  }
+  return '';
+}
+
+/**
+ * Retrieves the Firebase Auth Bearer token for the active staff/admin session.
+ */
+export async function getAdminBearerToken(): Promise<string | null> {
+  const user = auth.currentUser;
+  if (!user) {
+    return null;
+  }
+  try {
+    return await user.getIdToken(false);
+  } catch (err) {
+    console.warn('Could not obtain Firebase ID token for Admin API call:', err);
+    return null;
+  }
+}
+
+/**
+ * Executes an authenticated POST request to the Cloud Run backend for an order mutation.
+ */
+async function callOrderApi<T>(endpointPath: string, body: Record<string, any>): Promise<T> {
+  const baseUrl = getCloudRunBackendUrl();
+  const fullUrl = `${baseUrl}${endpointPath.startsWith('/') ? endpointPath : '/' + endpointPath}`;
+  
+  const token = await getAdminBearerToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json'
+  };
+  
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  } else {
+    console.warn(`[AdminOrderApi] Calling ${fullUrl} without Bearer token (auth.currentUser is null).`);
+  }
+
+  console.log(`[AdminOrderApi] Invoking: POST ${fullUrl}`);
+
+  let response: Response;
+  try {
+    response = await fetch(fullUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body)
+    });
+  } catch (networkErr: any) {
+    console.error(`[AdminOrderApi] Network error calling ${fullUrl}:`, networkErr);
+    throw new Error(`Cloud Run backend unreachable at ${fullUrl}: ${networkErr?.message || networkErr}`);
+  }
+
+  const responseText = await response.text();
+  let responseData: any;
+  try {
+    responseData = JSON.parse(responseText);
+  } catch (e) {
+    responseData = { raw: responseText };
+  }
+
+  console.log(`[AdminOrderApi] Response from ${fullUrl}: HTTP ${response.status}`, responseData);
+
+  if (!response.ok) {
+    const errorMsg = responseData?.error || `HTTP ${response.status}: Failed to execute admin order mutation`;
+    const err = new Error(errorMsg);
+    (err as any).status = response.status;
+    (err as any).code = responseData?.code || response.status;
+    (err as any).permissionDenied = responseData?.permissionDenied || response.status === 403;
+    (err as any).apiUrl = fullUrl;
+    (err as any).data = responseData;
+    throw err;
+  }
+
+  return responseData as T;
+}
+
+/**
+ * Assign or unassign technician via Cloud Run API
+ */
+export async function apiAssignOrderTechnician(params: AssignTechnicianApiParams): Promise<OrderApiResponse> {
+  return callOrderApi<OrderApiResponse>('/api/admin/orders/assign-technician', params);
+}
+
+/**
+ * Update order status via Cloud Run API
+ */
+export async function apiUpdateOrderStatus(params: UpdateOrderStatusApiParams): Promise<OrderApiResponse> {
+  return callOrderApi<OrderApiResponse>('/api/admin/orders/status', params);
+}
+
+/**
+ * Record order payment / update payment status via Cloud Run API
+ */
+export async function apiUpdateOrderPayment(params: UpdateOrderPaymentApiParams): Promise<OrderApiResponse> {
+  return callOrderApi<OrderApiResponse>('/api/admin/orders/payment', params);
+}

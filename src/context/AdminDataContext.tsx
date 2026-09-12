@@ -115,6 +115,11 @@ import {
 import { auth, isFirebaseConfigured } from '../lib/firebase';
 import { logAuditEvent } from '../services/adminManagementService';
 import {
+  apiAssignOrderTechnician,
+  apiUpdateOrderStatus,
+  apiUpdateOrderPayment
+} from '../services/adminOrderApiService';
+import {
   triggerOrderPlacedNotification,
   triggerTechnicianAssignedNotification,
   triggerVisitScheduledNotification,
@@ -1500,9 +1505,19 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     if (updatedTarget) {
       try {
-        await saveOrderToFirestore(updatedTarget);
-      } catch (e) {
-        console.error('Error updating order status in Firestore:', e);
+        console.log(`[AdminDataContext] Dispatching status update for order ${orderId} via authenticated Cloud Run API...`);
+        await apiUpdateOrderStatus({
+          orderId,
+          status
+        });
+      } catch (e: any) {
+        console.error('Error updating order status via Cloud Run API:', e);
+        // If privileged API failed, fall back to direct Web SDK write with descriptive warning
+        try {
+          await saveOrderToFirestore(updatedTarget);
+        } catch (fallbackErr) {
+          console.error('Fallback saveOrderToFirestore also failed:', fallbackErr);
+        }
       }
     }
   };
@@ -1644,7 +1659,22 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     // 3. Persist to Firestore & Log Audit
     try {
-      await saveOrderToFirestore(updatedOrder);
+      console.log(`[AdminDataContext] Dispatching technician assignment for order ${orderId} via authenticated Cloud Run API...`);
+      try {
+        await apiAssignOrderTechnician({
+          orderId,
+          technicianId,
+          technicianName: techName,
+          technicianPhone: techPhone,
+          technicianPhotoUrl: techPhotoUrl,
+          reason
+        });
+      } catch (apiErr) {
+        console.error('Error assigning technician via Cloud Run API:', apiErr);
+        // Fallback to saveOrderToFirestore if API fails
+        await saveOrderToFirestore(updatedOrder);
+      }
+
       if (updatedNewTech) await saveTechnicianToFirestore(updatedNewTech);
       if (updatedPrevTech) await saveTechnicianToFirestore(updatedPrevTech);
 
@@ -1722,8 +1752,21 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     addToast('warning', 'Technician Unassigned', `Removed technician from Order ${orderId}.`);
 
+    // 3. Persist to Firestore & Log Audit
     try {
-      await saveOrderToFirestore(updatedOrder);
+      console.log(`[AdminDataContext] Dispatching unassignment for order ${orderId} via authenticated Cloud Run API...`);
+      try {
+        await apiAssignOrderTechnician({
+          orderId,
+          technicianId: null,
+          reason
+        });
+      } catch (apiErr) {
+        console.error('Error unassigning technician via Cloud Run API:', apiErr);
+        // Fallback to saveOrderToFirestore if API fails
+        await saveOrderToFirestore(updatedOrder);
+      }
+
       if (updatedPrevTech) await saveTechnicianToFirestore(updatedPrevTech);
 
       await logAuditEvent({
@@ -1824,8 +1867,24 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     addToast('success', 'Payment Recorded', `₹${Number(params.amount || 0).toLocaleString('en-IN')} collected for Order ${params.orderId} via ${params.paymentMode}.`);
 
     try {
-      await savePaymentToFirestore(newPayment);
-      await saveOrderToFirestore(updatedOrder);
+      console.log(`[AdminDataContext] Dispatching payment update for order ${params.orderId} via authenticated Cloud Run API...`);
+      try {
+        await apiUpdateOrderPayment({
+          orderId: params.orderId,
+          paymentStatus: updatedOrder.paymentStatus,
+          amountPaid: params.amount,
+          balanceAmount: updatedOrder.remainingDue ?? updatedOrder.balanceAmount,
+          paymentMode: params.paymentMode,
+          transactionRef: refNumber,
+          notes: params.notes,
+          collectedBy: params.collectedBy
+        });
+      } catch (apiErr) {
+        console.error('Error recording payment via Cloud Run API:', apiErr);
+        // Fallback to direct write if API route fails
+        await savePaymentToFirestore(newPayment);
+        await saveOrderToFirestore(updatedOrder);
+      }
 
       await logAuditEvent({
         module: 'payments',

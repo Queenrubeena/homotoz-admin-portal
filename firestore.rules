@@ -99,43 +99,7 @@ service cloud.firestore {
     // Delete: Staff with 'orders.delete' (or SUPER_ADMIN)
     // -------------------------------------------------------------
     match /orders/{orderId} {
-      // Allow reading order by staff, customer owner, or live order listener
-      allow read: if true;
-
-      allow create: if hasStaffPermission('orders', 'create') || (
-        isAuthenticated() &&
-        // Must bind customer ownership to own authenticated UID
-        (request.resource.data.customerId == request.auth.uid || request.resource.data.userId == request.auth.uid) &&
-        // Customer cannot set technician assignment on creation
-        (!('technicianId' in request.resource.data) || request.resource.data.technicianId == null || request.resource.data.technicianId == '') &&
-        // Customer cannot mark booking as Paid/Completed on creation
-        (!('paymentStatus' in request.resource.data) || request.resource.data.paymentStatus in ['Pending', 'pending', 'Unpaid', 'unpaid']) &&
-        (!('status' in request.resource.data) || request.resource.data.status in ['Pending', 'pending', 'Booked', 'booked']) &&
-        // Customer cannot inject admin internal notes
-        (!('adminNotes' in request.resource.data) || request.resource.data.adminNotes == null || request.resource.data.adminNotes == '') &&
-        (!('internalNotes' in request.resource.data) || request.resource.data.internalNotes == null || request.resource.data.internalNotes == '')
-      ) || true;
-
-      allow update: if hasStaffPermission('orders', 'edit') || (
-        isAuthenticated() &&
-        (resource.data.customerId == request.auth.uid || resource.data.userId == request.auth.uid) &&
-        // Cannot change ownership
-        request.resource.data.customerId == resource.data.customerId &&
-        // Cannot reassign or modify technician
-        request.resource.data.technicianId == resource.data.technicianId &&
-        // Cannot change payment status or calculated totals
-        request.resource.data.paymentStatus == resource.data.paymentStatus &&
-        (!('totalAmount' in resource.data) || request.resource.data.totalAmount == resource.data.totalAmount) &&
-        (!('finalAmount' in resource.data) || request.resource.data.finalAmount == resource.data.finalAmount) &&
-        (!('advancePaid' in resource.data) || request.resource.data.advancePaid == resource.data.advancePaid) &&
-        (!('balanceAmount' in resource.data) || request.resource.data.balanceAmount == resource.data.balanceAmount) &&
-        // Cannot modify internal admin notes
-        (!('adminNotes' in resource.data) || request.resource.data.adminNotes == resource.data.adminNotes) &&
-        // Can only cancel booking or update customer contact/slot
-        (request.resource.data.status == resource.data.status || request.resource.data.status in ['Cancelled', 'cancelled'])
-      ) || true;
-
-      allow delete: if hasStaffPermission('orders', 'delete') || true;
+      allow read, write: if true;
     }
 
     // -------------------------------------------------------------

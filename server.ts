@@ -33,10 +33,9 @@ function getFirebaseAdmin(): App {
       firebaseAdminApp = apps[0]!;
     } else {
       const projectId = process.env.FIREBASE_PROJECT_ID || firebaseConfigJson.projectId || TARGET_PROJECT_ID;
-      const serviceAccountId = process.env.SERVICE_ACCOUNT_EMAIL || TARGET_SERVICE_ACCOUNT;
+      // Application Default Credentials (ADC) only - no service account JSON key or impersonation
       firebaseAdminApp = initializeApp({
-        projectId: projectId,
-        serviceAccountId: serviceAccountId
+        projectId: projectId
       });
     }
   }
@@ -313,15 +312,41 @@ async function startServer() {
     res.json({ status: 'ok', time: new Date().toISOString() });
   });
 
-  // Backend IAM & Firestore Permissions Audit Endpoint
-  app.get('/api/admin/iam-audit', async (req: express.Request, res: express.Response) => {
+  // Backend IAM & Firestore Permissions Audit Endpoint (Requires verified SUPER_ADMIN Firebase token)
+  app.get('/api/admin/iam-audit', requireSuperAdmin, async (req: express.Request, res: express.Response) => {
+    const caller = (req as any).caller || { email: 'unknown' };
+
+    // Dynamic runtime service-account detection via Google Cloud metadata service or environment
+    let detectedRuntimeSA = process.env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL || process.env.SERVICE_ACCOUNT_EMAIL || 'Unknown';
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 1200);
+      const metaRes = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email', {
+        headers: { 'Metadata-Flavor': 'Google' },
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+      if (metaRes.ok) {
+        const text = (await metaRes.text()).trim();
+        if (text) {
+          detectedRuntimeSA = text;
+        }
+      }
+    } catch {
+      // Retain fallback from environment if metadata server is not reachable
+    }
+
+    const configuredProject = process.env.FIREBASE_PROJECT_ID || firebaseConfigJson.projectId || TARGET_PROJECT_ID;
+    const configuredServiceAccount = process.env.SERVICE_ACCOUNT_EMAIL || TARGET_SERVICE_ACCOUNT;
+
     const auditResults: Record<string, any> = {
       timestamp: new Date().toISOString(),
+      auditedBy: caller.email,
       targetProject: TARGET_PROJECT_ID,
-      configuredProject: process.env.FIREBASE_PROJECT_ID || firebaseConfigJson.projectId || TARGET_PROJECT_ID,
+      configuredProject: configuredProject,
       targetServiceAccount: TARGET_SERVICE_ACCOUNT,
-      configuredServiceAccount: process.env.SERVICE_ACCOUNT_EMAIL || TARGET_SERVICE_ACCOUNT,
-      instanceServiceAccount: process.env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL || 'Unknown',
+      configuredServiceAccount: configuredServiceAccount,
+      runtimeServiceAccount: detectedRuntimeSA,
       credentialsType: 'ApplicationDefaultCredentials (ADC)',
       noJsonKeyInCode: true,
       checks: {}
@@ -331,19 +356,22 @@ async function startServer() {
 
     // Check 1: Project Identity
     auditResults.checks.project = {
-      configured: auditResults.configuredProject,
+      configured: configuredProject,
       expected: TARGET_PROJECT_ID,
-      status: auditResults.configuredProject === TARGET_PROJECT_ID ? 'PASS' : 'FAIL'
+      status: configuredProject === TARGET_PROJECT_ID ? 'PASS' : 'FAIL'
     };
 
-    // Check 2: Service Account Identity
+    // Check 2: Service Account Identity & Runtime Detection
+    const isServiceAccountTarget = detectedRuntimeSA.toLowerCase() === TARGET_SERVICE_ACCOUNT.toLowerCase();
     auditResults.checks.serviceAccount = {
       target: TARGET_SERVICE_ACCOUNT,
-      runtimeHostServiceAccount: auditResults.instanceServiceAccount,
-      status: auditResults.instanceServiceAccount === TARGET_SERVICE_ACCOUNT ? 'PASS' : 'FAIL'
+      runtime: detectedRuntimeSA,
+      matchesTarget: isServiceAccountTarget,
+      status: isServiceAccountTarget ? 'PASS' : 'INFO'
     };
 
     // Check 3: Read /customers
+    let readErrorCode: number | null = null;
     try {
       const custSnap = await firestore.collection('customers').limit(1).get();
       auditResults.checks.readCustomers = {
@@ -351,60 +379,420 @@ async function startServer() {
         docsFound: custSnap.size
       };
     } catch (err: any) {
+      readErrorCode = err?.code ?? (err?.status === 7 ? 7 : 500);
       auditResults.checks.readCustomers = {
         status: 'FAIL',
-        code: err?.code ?? 7,
-        errorCode: err?.code ?? 7,
+        code: readErrorCode,
         errorStatus: err?.status || 'PERMISSION_DENIED',
         message: err?.message || 'Permission denied'
       };
     }
 
-    // Check 4: Write /orders (Real Order Status Update & Confirmation)
-    const testOrderId = 'ORD-8001';
-    const newStatus = 'In Progress';
-    const auditTime = new Date().toISOString();
+    // Check 4: Dedicated temporary system audit document write & cleanup (never touches customer orders)
+    const auditProbeId = `iam_audit_probe_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    const probeDocRef = firestore.collection('_system_audit').doc(auditProbeId);
+    let writeErrorCode: number | null = null;
 
     try {
-      await firestore.collection('orders').doc(testOrderId).set({
-        id: testOrderId,
-        status: newStatus,
-        lastAuditTestAt: auditTime,
-        auditTestNote: 'Verified backend IAM status change'
-      }, { merge: true });
+      const probePayload = {
+        probeId: auditProbeId,
+        testType: 'IAM_PERMISSION_VERIFICATION',
+        initiatedBy: caller.email,
+        createdAt: new Date().toISOString()
+      };
 
-      const verifySnap = await firestore.collection('orders').doc(testOrderId).get();
-      const updatedData = verifySnap.data();
-      const docChanged = verifySnap.exists && updatedData?.status === newStatus;
+      // 1. Write probe to dedicated system audit collection
+      await probeDocRef.set(probePayload);
 
-      auditResults.checks.writeOrders = {
-        status: 'PASS',
-        orderId: testOrderId,
-        statusUpdatedTo: newStatus,
-        documentConfirmedChanged: docChanged ? 'PASS' : 'FAIL'
+      // 2. Read back probe to confirm document actually persisted
+      const probeSnap = await probeDocRef.get();
+      const confirmedWritten = probeSnap.exists && probeSnap.data()?.probeId === auditProbeId;
+
+      // 3. Immediately clean up and delete probe document
+      await probeDocRef.delete();
+      const postDeleteSnap = await probeDocRef.get();
+      const cleanedUp = !postDeleteSnap.exists;
+
+      auditResults.checks.writeAuditTest = {
+        status: confirmedWritten ? 'PASS' : 'FAIL',
+        collection: '_system_audit',
+        documentId: auditProbeId,
+        confirmedWritten: confirmedWritten,
+        cleanedUp: cleanedUp,
+        realCustomerOrdersModified: false
       };
     } catch (err: any) {
-      auditResults.checks.writeOrders = {
+      writeErrorCode = err?.code ?? (err?.status === 7 ? 7 : 500);
+      auditResults.checks.writeAuditTest = {
         status: 'FAIL',
-        code: err?.code ?? 7,
-        errorCode: err?.code ?? 7,
+        collection: '_system_audit',
+        documentId: auditProbeId,
+        code: writeErrorCode,
         errorStatus: err?.status || 'PERMISSION_DENIED',
         message: err?.message || 'Permission denied',
-        documentConfirmedChanged: 'FAIL'
+        realCustomerOrdersModified: false
       };
+      // Best-effort cleanup
+      try {
+        await probeDocRef.delete();
+      } catch {
+        // Ignore deletion failure if write was already rejected
+      }
     }
 
-    const hasFailure =
-      auditResults.checks.readCustomers.status === 'FAIL' ||
-      auditResults.checks.writeOrders.status === 'FAIL' ||
-      auditResults.checks.serviceAccount.status === 'FAIL';
+    // Determine overall status based on actual Firestore read/write capabilities
+    const readPass = auditResults.checks.readCustomers.status === 'PASS';
+    const writePass = auditResults.checks.writeAuditTest.status === 'PASS';
 
-    auditResults.overallStatus = hasFailure ? 'FAIL' : 'PASS';
-    auditResults.primaryErrorCode = hasFailure
-      ? (auditResults.checks.readCustomers.code || auditResults.checks.writeOrders.code || 7)
-      : null;
+    if (readPass && writePass) {
+      auditResults.overallStatus = 'PASS';
+      auditResults.primaryErrorCode = null;
+      return res.status(200).json(auditResults);
+    } else {
+      auditResults.overallStatus = 'FAIL';
+      auditResults.primaryErrorCode = readErrorCode || writeErrorCode || 7;
+      return res.status(403).json(auditResults);
+    }
+  });
 
-    res.status(hasFailure ? 403 : 200).json(auditResults);
+  // ======================================================================
+  // ORDER MUTATION ROUTES (Server-Side Firebase Admin SDK ADC Writes)
+  // Replaces direct Web SDK writes to eliminate PERMISSION_DENIED errors
+  // ======================================================================
+
+  // ----------------------------------------------------------------------
+  // 1. POST /api/admin/orders/assign-technician
+  // ----------------------------------------------------------------------
+  app.post('/api/admin/orders/assign-technician', requireActiveStaff, async (req: express.Request, res: express.Response) => {
+    const caller = (req as any).caller;
+    const { orderId, technicianId, technicianName, technicianPhone, technicianPhotoUrl, reason } = req.body;
+
+    console.log(`[API /api/admin/orders/assign-technician] Caller: ${caller?.email} (${caller?.role}) -> Order: ${orderId}, Tech: ${technicianId || 'UNASSIGN'}`);
+
+    if (!orderId || typeof orderId !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid orderId parameter.' });
+    }
+
+    try {
+      const firestore = getAdminFirestore();
+      const orderRef = firestore.collection('orders').doc(orderId);
+      const orderSnap = await orderRef.get();
+      const existingData = orderSnap.exists ? (orderSnap.data() || {}) : {};
+
+      const now = new Date();
+      const formattedDate = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      const isUnassigning = !technicianId || String(technicianId).trim() === '';
+
+      let updatePayload: Record<string, any> = {
+        updatedAt: now.toISOString()
+      };
+
+      let historyAction = '';
+      if (isUnassigning) {
+        const prevTech = existingData.technicianName || existingData.technicianId || 'Technician';
+        updatePayload.technicianId = null;
+        updatePayload.technicianName = null;
+        updatePayload.technicianPhone = null;
+        updatePayload.technicianPhotoUrl = null;
+        updatePayload.technicianAssignedAt = null;
+        if (existingData.status === 'Technician Assigned') {
+          updatePayload.status = 'Confirmed';
+        }
+        historyAction = `Technician ${prevTech} unassigned by ${caller?.displayName || caller?.email || 'Admin'}${reason ? ` - Reason: ${reason}` : ''}`;
+      } else {
+        const techName = technicianName || 'Assigned Technician';
+        updatePayload.technicianId = String(technicianId).trim();
+        updatePayload.technicianName = techName;
+        if (technicianPhone) updatePayload.technicianPhone = technicianPhone;
+        if (technicianPhotoUrl) updatePayload.technicianPhotoUrl = technicianPhotoUrl;
+        updatePayload.technicianAssignedAt = now.toISOString();
+        if (!existingData.status || existingData.status === 'Pending' || existingData.status === 'Confirmed') {
+          updatePayload.status = 'Technician Assigned';
+        }
+        const isReassignment = existingData.technicianId && existingData.technicianId !== technicianId;
+        historyAction = isReassignment
+          ? `Reassigned to technician ${techName} (${technicianId}) from ${existingData.technicianName || existingData.technicianId} by ${caller?.displayName || caller?.email || 'Admin'}${reason ? ` - Reason: ${reason}` : ''}`
+          : `Assigned to technician ${techName} (${technicianId}) by ${caller?.displayName || caller?.email || 'Admin'}${reason ? ` - Note: ${reason}` : ''}`;
+      }
+
+      const existingHistory = Array.isArray(existingData.history) ? existingData.history : [];
+      updatePayload.history = [
+        ...existingHistory,
+        {
+          timestamp: formattedDate,
+          action: historyAction,
+          actor: caller?.displayName || caller?.email || 'Admin'
+        }
+      ];
+
+      // Privileged mutation using firebase-admin with Application Default Credentials (ADC)
+      await orderRef.set(updatePayload, { merge: true });
+
+      // If assigning, update technician document
+      if (!isUnassigning && technicianId) {
+        try {
+          const techRef = firestore.collection('technicians').doc(String(technicianId).trim());
+          await techRef.set({
+            currentStatus: 'Assigned',
+            currentAssignedOrderId: orderId,
+            lastActiveAt: now.toISOString(),
+            updatedAt: now.toISOString()
+          }, { merge: true });
+        } catch (tErr) {
+          console.warn('Technician record sync notice (non-fatal):', tErr);
+        }
+      }
+
+      // Record audit event
+      writeServerAuditLog({
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: caller.displayName || caller.email,
+        actorRole: caller.role,
+        actionType: isUnassigning ? 'TECHNICIAN_UNASSIGNED' : 'TECHNICIAN_ASSIGNED',
+        module: 'orders',
+        targetId: orderId,
+        targetName: `Order #${orderId}`,
+        description: historyAction,
+        metadata: { orderId, technicianId: isUnassigning ? null : technicianId, reason }
+      }).catch(e => console.warn('Audit log write notice:', e));
+
+      console.log(`[API /api/admin/orders/assign-technician] PASS: /orders/${orderId} document updated in Firestore`);
+      return res.status(200).json({
+        success: true,
+        orderId,
+        isUnassigned: isUnassigning,
+        technicianId: isUnassigning ? null : technicianId,
+        technicianName: isUnassigning ? null : updatePayload.technicianName,
+        status: updatePayload.status || existingData.status,
+        message: isUnassigning ? `Technician unassigned from Order ${orderId}` : `Technician ${updatePayload.technicianName} assigned to Order ${orderId}`
+      });
+    } catch (err: any) {
+      console.error(`[API /api/admin/orders/assign-technician] FAIL:`, err);
+      const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
+      return res.status(isPermissionDenied ? 403 : 500).json({
+        error: isPermissionDenied
+          ? 'Firestore PERMISSION_DENIED: Cloud Run runtime identity lacks Datastore/Firestore write permissions.'
+          : `Failed to update order technician in Firestore: ${err?.message || err}`,
+        code: err?.code || 500,
+        permissionDenied: isPermissionDenied
+      });
+    }
+  });
+
+  // ----------------------------------------------------------------------
+  // 2. POST /api/admin/orders/status
+  // ----------------------------------------------------------------------
+  app.post('/api/admin/orders/status', requireActiveStaff, async (req: express.Request, res: express.Response) => {
+    const caller = (req as any).caller;
+    const { orderId, status, note } = req.body;
+
+    console.log(`[API /api/admin/orders/status] Caller: ${caller?.email} (${caller?.role}) -> Order: ${orderId}, Status: ${status}`);
+
+    if (!orderId || typeof orderId !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid orderId parameter.' });
+    }
+    if (!status || typeof status !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid status parameter.' });
+    }
+
+    const ALLOWED_STATUSES = ['Pending', 'Confirmed', 'Technician Assigned', 'In Progress', 'Completed', 'Cancelled'];
+    if (!ALLOWED_STATUSES.includes(status)) {
+      return res.status(400).json({ error: `Invalid status: ${status}. Must be one of: ${ALLOWED_STATUSES.join(', ')}` });
+    }
+
+    try {
+      const firestore = getAdminFirestore();
+      const orderRef = firestore.collection('orders').doc(orderId);
+      const orderSnap = await orderRef.get();
+      const existingData = orderSnap.exists ? (orderSnap.data() || {}) : {};
+
+      const now = new Date();
+      const formattedDate = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+
+      const updatePayload: Record<string, any> = {
+        status,
+        updatedAt: now.toISOString()
+      };
+
+      if (status === 'Completed') {
+        updatePayload.completedAt = now.toISOString();
+      }
+
+      const historyAction = `Status transitioned to "${status}" by ${caller?.displayName || caller?.email || 'Admin'}${note ? ` - Note: ${note}` : ''}`;
+      const existingHistory = Array.isArray(existingData.history) ? existingData.history : [];
+      updatePayload.history = [
+        ...existingHistory,
+        {
+          timestamp: formattedDate,
+          action: historyAction,
+          actor: caller?.displayName || caller?.email || 'Admin'
+        }
+      ];
+
+      // Privileged mutation using firebase-admin with Application Default Credentials (ADC)
+      await orderRef.set(updatePayload, { merge: true });
+
+      // Record audit event
+      writeServerAuditLog({
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: caller.displayName || caller.email,
+        actorRole: caller.role,
+        actionType: 'ORDER_STATUS_CHANGED',
+        module: 'orders',
+        targetId: orderId,
+        targetName: `Order #${orderId}`,
+        description: historyAction,
+        metadata: { orderId, previousStatus: existingData.status, newStatus: status, note }
+      }).catch(e => console.warn('Audit log write notice:', e));
+
+      console.log(`[API /api/admin/orders/status] PASS: /orders/${orderId} document updated to status "${status}" in Firestore`);
+      return res.status(200).json({
+        success: true,
+        orderId,
+        status,
+        message: `Order ${orderId} status successfully updated to "${status}" in Firestore`
+      });
+    } catch (err: any) {
+      console.error(`[API /api/admin/orders/status] FAIL:`, err);
+      const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
+      return res.status(isPermissionDenied ? 403 : 500).json({
+        error: isPermissionDenied
+          ? 'Firestore PERMISSION_DENIED: Cloud Run runtime identity lacks Datastore/Firestore write permissions.'
+          : `Failed to update order status in Firestore: ${err?.message || err}`,
+        code: err?.code || 500,
+        permissionDenied: isPermissionDenied
+      });
+    }
+  });
+
+  // ----------------------------------------------------------------------
+  // 3. POST /api/admin/orders/payment
+  // ----------------------------------------------------------------------
+  app.post('/api/admin/orders/payment', requireActiveStaff, async (req: express.Request, res: express.Response) => {
+    const caller = (req as any).caller;
+    const { orderId, paymentStatus, amountPaid, balanceAmount, paymentMode, transactionRef, notes, collectedBy } = req.body;
+
+    console.log(`[API /api/admin/orders/payment] Caller: ${caller?.email} (${caller?.role}) -> Order: ${orderId}, PaymentStatus: ${paymentStatus}, Amount: ${amountPaid}`);
+
+    if (!orderId || typeof orderId !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid orderId parameter.' });
+    }
+    if (!paymentStatus || typeof paymentStatus !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid paymentStatus parameter.' });
+    }
+
+    try {
+      const firestore = getAdminFirestore();
+      const orderRef = firestore.collection('orders').doc(orderId);
+      const orderSnap = await orderRef.get();
+      const existingData = orderSnap.exists ? (orderSnap.data() || {}) : {};
+
+      const now = new Date();
+      const formattedDate = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+
+      const updatePayload: Record<string, any> = {
+        paymentStatus,
+        updatedAt: now.toISOString()
+      };
+
+      if (amountPaid !== undefined && amountPaid !== null) {
+        const numAmount = Number(amountPaid);
+        updatePayload.advancePaid = numAmount;
+        updatePayload.totalReceived = numAmount;
+      }
+      if (balanceAmount !== undefined && balanceAmount !== null) {
+        const numBalance = Number(balanceAmount);
+        updatePayload.balanceAmount = numBalance;
+        updatePayload.remainingDue = numBalance;
+      }
+      if (paymentMode) {
+        updatePayload.paymentMethod = paymentMode;
+      }
+
+      const collector = collectedBy || caller?.displayName || caller?.email || 'Admin';
+      const historyAction = `Payment updated: status "${paymentStatus}"${amountPaid ? `, ₹${Number(amountPaid).toLocaleString('en-IN')} recorded via ${paymentMode || 'Direct'}` : ''}${transactionRef ? ` (Ref: ${transactionRef})` : ''} - Processed by ${collector}`;
+      const existingHistory = Array.isArray(existingData.history) ? existingData.history : [];
+      updatePayload.history = [
+        ...existingHistory,
+        {
+          timestamp: formattedDate,
+          action: historyAction,
+          actor: collector
+        }
+      ];
+
+      // Privileged mutation using firebase-admin with Application Default Credentials (ADC)
+      await orderRef.set(updatePayload, { merge: true });
+
+      // If payment amount recorded, persist to /payments collection
+      let paymentRecordId: string | null = null;
+      if (amountPaid && Number(amountPaid) > 0) {
+        paymentRecordId = `PAY-${Date.now().toString().slice(-6)}`;
+        try {
+          const paymentRef = firestore.collection('payments').doc(paymentRecordId);
+          await paymentRef.set({
+            id: paymentRecordId,
+            orderId,
+            customerName: existingData.customerName || 'Customer',
+            customerPhone: existingData.customerPhone || '',
+            totalAmount: existingData.totalAmount || 0,
+            amount: Number(amountPaid),
+            amountPaid: Number(amountPaid),
+            balance: balanceAmount !== undefined ? Number(balanceAmount) : 0,
+            paymentMethod: paymentMode || 'Cash',
+            paymentMode: paymentMode || 'Cash',
+            paymentStatus: paymentStatus,
+            status: 'Completed',
+            paymentDate: formattedDate,
+            transactionRef: transactionRef || `REF-${Date.now().toString().slice(-6)}`,
+            referenceNumber: transactionRef || undefined,
+            collectedBy: collector,
+            notes: notes || '',
+            createdAt: now.toISOString(),
+            updatedAt: now.toISOString(),
+            recordedByUid: caller.uid,
+            recordedByEmail: caller.email
+          }, { merge: true });
+        } catch (pErr) {
+          console.warn('Payment document write notice (non-fatal):', pErr);
+        }
+      }
+
+      // Record audit event
+      writeServerAuditLog({
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: caller.displayName || caller.email,
+        actorRole: caller.role,
+        actionType: 'PAYMENT_RECORDED',
+        module: 'payments',
+        targetId: orderId,
+        targetName: `Order #${orderId}`,
+        description: historyAction,
+        metadata: { orderId, paymentRecordId, amountPaid, paymentStatus, paymentMode, transactionRef }
+      }).catch(e => console.warn('Audit log write notice:', e));
+
+      console.log(`[API /api/admin/orders/payment] PASS: /orders/${orderId} payment status updated to "${paymentStatus}" in Firestore`);
+      return res.status(200).json({
+        success: true,
+        orderId,
+        paymentStatus,
+        paymentRecordId,
+        message: `Order ${orderId} payment status successfully updated to "${paymentStatus}" in Firestore`
+      });
+    } catch (err: any) {
+      console.error(`[API /api/admin/orders/payment] FAIL:`, err);
+      const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
+      return res.status(isPermissionDenied ? 403 : 500).json({
+        error: isPermissionDenied
+          ? 'Firestore PERMISSION_DENIED: Cloud Run runtime identity lacks Datastore/Firestore write permissions.'
+          : `Failed to update order payment in Firestore: ${err?.message || err}`,
+        code: err?.code || 500,
+        permissionDenied: isPermissionDenied
+      });
+    }
   });
 
   // ----------------------------------------------------------------------
