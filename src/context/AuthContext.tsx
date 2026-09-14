@@ -143,14 +143,19 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        await syncProfile(user);
-      } else {
-        setCurrentUser(null);
-        setAdminProfile(null);
+      try {
+        setFirebaseUser(user);
+        if (user) {
+          await syncProfile(user);
+        } else {
+          setCurrentUser(null);
+          setAdminProfile(null);
+        }
+      } catch (authErr) {
+        console.warn('Notice in onAuthStateChanged handler:', authErr);
+      } finally {
+        setIsLoading(false);
       }
-      setIsLoading(false);
     }, (error) => {
       console.warn('Firebase Auth State listener error:', error);
       setIsLoading(false);

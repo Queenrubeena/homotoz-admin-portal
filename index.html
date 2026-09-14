@@ -9,6 +9,60 @@
     <meta property="og:description" content="HOMOTOZ Smart Home Security & Automation Admin Portal." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function() {
+        // Base64URL polyfill for window.atob to prevent Firestore SDK Base64DecodeError crashes
+        // on proto3 JSON resume tokens containing '-' or '_' or lacking '=' padding.
+        if (typeof window !== 'undefined' && typeof window.atob === 'function') {
+          var nativeAtob = window.atob.bind(window);
+          window.atob = function(input) {
+            if (typeof input === 'string') {
+              var sanitized = input.replace(/-/g, '+').replace(/_/g, '/');
+              while (sanitized.length % 4 !== 0) {
+                sanitized += '=';
+              }
+              try {
+                return nativeAtob(sanitized);
+              } catch (e) {
+                try {
+                  var cleaned = sanitized.replace(/[^A-Za-z0-9+/=]/g, '');
+                  return nativeAtob(cleaned);
+                } catch (e2) {
+                  return nativeAtob(input);
+                }
+              }
+            }
+            return nativeAtob(input);
+          };
+        }
+
+        // Global early error and unhandled rejection handling
+        window.addEventListener('error', function(event) {
+          var msg = event.message || (event.error && event.error.message) || 'Unknown window error';
+          console.warn('[Global window.onerror notice]:', msg, event.filename, event.lineno);
+        });
+
+        window.addEventListener('unhandledrejection', function(event) {
+          try {
+            if (event.preventDefault) {
+              event.preventDefault();
+            }
+            var reason = event.reason;
+            var details = '';
+            if (typeof reason === 'string') {
+              details = reason;
+            } else if (reason && typeof reason === 'object') {
+              details = reason.message || reason.code || reason.name || String(reason);
+            } else {
+              details = String(reason);
+            }
+            console.warn('[Global unhandledrejection handled]:', details);
+          } catch (e) {
+            // Prevent secondary errors
+          }
+        });
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

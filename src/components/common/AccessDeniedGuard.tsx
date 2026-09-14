@@ -7,9 +7,10 @@ import { PermissionModule } from '../../types';
 interface AccessDeniedGuardProps {
   module: PermissionModule;
   onNavigateHome?: () => void;
+  onOpenLogin?: () => void;
 }
 
-export const AccessDeniedGuard: React.FC<AccessDeniedGuardProps> = ({ module, onNavigateHome }) => {
+export const AccessDeniedGuard: React.FC<AccessDeniedGuardProps> = ({ module, onNavigateHome, onOpenLogin }) => {
   const { currentUser, adminProfile } = useAuth();
   const info = MODULE_DISPLAY_NAMES[module] || { label: module, description: 'Restricted administrative module' };
 
@@ -28,13 +29,17 @@ export const AccessDeniedGuard: React.FC<AccessDeniedGuardProps> = ({ module, on
       </h2>
 
       <p className="text-slate-400 text-sm max-w-md mb-6 leading-relaxed">
-        Your role <span className="font-semibold text-slate-200">({adminProfile?.role || currentUser?.role || 'Staff'})</span> does not have authorization to view or manage this section.
+        {currentUser ? (
+          <>Your role <span className="font-semibold text-slate-200">({adminProfile?.role || currentUser?.role || 'Staff'})</span> does not have authorization to view or manage this section.</>
+        ) : (
+          <>You must be signed in with an authorized Homotoz administrator account to access this section.</>
+        )}
       </p>
 
       <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 w-full text-left mb-6 space-y-2 text-xs">
         <div className="flex justify-between text-slate-400">
           <span>Signed in as:</span>
-          <span className="text-slate-200 font-medium">{currentUser?.email}</span>
+          <span className="text-slate-200 font-medium">{currentUser?.email || 'Not authenticated'}</span>
         </div>
         <div className="flex justify-between text-slate-400">
           <span>Required Privilege:</span>
@@ -46,15 +51,26 @@ export const AccessDeniedGuard: React.FC<AccessDeniedGuardProps> = ({ module, on
         </div>
       </div>
 
-      {onNavigateHome && (
-        <button
-          onClick={onNavigateHome}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-medium transition-colors border border-slate-700 shadow-sm"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Return to Dashboard
-        </button>
-      )}
+      <div className="flex items-center gap-3">
+        {!currentUser && onOpenLogin && (
+          <button
+            onClick={onOpenLogin}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors shadow-lg shadow-blue-600/20"
+          >
+            <Lock className="w-4 h-4" />
+            Sign In as Administrator
+          </button>
+        )}
+        {onNavigateHome && (
+          <button
+            onClick={onNavigateHome}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-medium transition-colors border border-slate-700 shadow-sm"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Return to Dashboard
+          </button>
+        )}
+      </div>
     </div>
   );
 };

@@ -124,10 +124,15 @@ export const AuditLogsPage: React.FC = () => {
       150,
       (err) => {
         console.warn('Realtime audit listener notice:', err);
-        fetchAuditLogsFromFirestore(150).then((res) => {
-          setLogs(res);
-          setLoading(false);
-        });
+        fetchAuditLogsFromFirestore(150)
+          .then((res) => {
+            setLogs(res);
+            setLoading(false);
+          })
+          .catch((fetchErr) => {
+            console.warn('Fallback audit log fetch notice:', fetchErr);
+            setLoading(false);
+          });
       }
     );
 

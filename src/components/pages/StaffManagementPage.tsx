@@ -187,10 +187,15 @@ export const StaffManagementPage: React.FC = () => {
       },
       (err) => {
         console.warn('Realtime listener notice, falling back to one-time fetch:', err);
-        fetchAdminUsersFromFirestore().then((res) => {
-          setUsers(res);
-          setLoading(false);
-        });
+        fetchAdminUsersFromFirestore()
+          .then((res) => {
+            setUsers(res);
+            setLoading(false);
+          })
+          .catch((fetchErr) => {
+            console.warn('Fallback admin users fetch notice:', fetchErr);
+            setLoading(false);
+          });
       }
     );
 
