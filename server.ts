@@ -302,8 +302,9 @@ async function writeServerAuditLog(params: {
 
 async function startServer() {
   const app = express();
-  // Port 3000 is hardcoded by the infrastructure (nginx proxies external traffic to port 3000)
-  const PORT = 3000;
+  // In AI Studio sandbox, nginx proxies port 8080 to 3000. In standalone Cloud Run container, Cloud Run passes PORT (default 8080).
+  const isAiStudio = Boolean(process.env.APPLET_ID || process.env.DEFAULT_APP_PORT);
+  const PORT = isAiStudio ? 3000 : (process.env.PORT ? parseInt(process.env.PORT, 10) : 3000);
   const HOST = '0.0.0.0';
 
   app.use(express.json());
@@ -1730,18 +1731,33 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    // Resolve production distribution path reliably
-    const distPath = fs.existsSync(path.join(process.cwd(), 'dist', 'index.html'))
-      ? path.join(process.cwd(), 'dist')
-      : fs.existsSync(path.join(process.cwd(), 'index.html'))
-      ? process.cwd()
-      : path.join(process.cwd(), 'dist');
+    // Resolve production distribution path reliably across environments
+    const possibleDistPaths = [
+      path.join(process.cwd(), 'dist'),
+      typeof __dirname !== 'undefined' ? __dirname : '',
+      process.cwd()
+    ].filter(Boolean);
+
+    let distPath = path.join(process.cwd(), 'dist');
+    for (const candidate of possibleDistPaths) {
+      if (fs.existsSync(path.join(candidate, 'index.html'))) {
+        distPath = candidate;
+        break;
+      }
+    }
 
     const assetsPath = path.join(distPath, 'assets');
 
-    console.log(`[Static] Production static serving enabled.`);
-    console.log(`[Static] distPath: ${distPath}`);
-    console.log(`[Static] assetsPath: ${assetsPath}`);
+    console.log(`[Static] Production static serving initialized:`);
+    console.log(`[Static] -> distPath: ${distPath}`);
+    console.log(`[Static] -> assetsPath: ${assetsPath}`);
+    console.log(`[Static] -> index.html exists: ${fs.existsSync(path.join(distPath, 'index.html'))}`);
+    if (fs.existsSync(assetsPath)) {
+      const assetFiles = fs.readdirSync(assetsPath);
+      console.log(`[Static] -> dist/assets files (${assetFiles.length}): ${assetFiles.join(', ')}`);
+    } else {
+      console.warn(`[Static] -> WARNING: assetsPath not found: ${assetsPath}`);
+    }
 
     // 1. Serve dist/assets/* as real static files before SPA fallback with explicit Content-Type headers
     app.use('/assets', express.static(assetsPath, {
@@ -1749,47 +1765,52 @@ async function startServer() {
       maxAge: '1y',
       index: false,
       setHeaders: (res, filePath) => {
-        if (filePath.endsWith('.js')) {
+        if (filePath.endsWith('.js') || filePath.endsWith('.mjs')) {
           res.setHeader('Content-Type', 'application/javascript; charset=UTF-8');
         } else if (filePath.endsWith('.css')) {
           res.setHeader('Content-Type', 'text/css; charset=UTF-8');
+        } else if (filePath.endsWith('.map')) {
+          res.setHeader('Content-Type', 'application/json; charset=UTF-8');
         }
       }
     }));
 
-    // Explicit 404 handler for missing /assets/* files: NEVER return index.html for missing assets!
+    // 2. Explicit 404 handler for missing /assets/* files: NEVER return index.html for assets!
     app.use('/assets', (req, res) => {
       console.warn(`[Static] 404: Asset not found: ${req.originalUrl}`);
       res.status(404).type('text/plain').send(`Asset not found: ${req.originalUrl}`);
     });
 
-    // 2. Serve root-level static files from distPath (favicon.ico, manifest.json, robots.txt, etc.)
+    // 3. Serve root-level static files from distPath (favicon.ico, manifest.json, robots.txt, etc.)
     app.use(express.static(distPath, {
       index: false, // Do not auto-serve index.html for root path here; handled explicitly by SPA fallback below
       maxAge: '1h',
       setHeaders: (res, filePath) => {
-        if (filePath.endsWith('.js')) {
+        if (filePath.endsWith('.js') || filePath.endsWith('.mjs')) {
           res.setHeader('Content-Type', 'application/javascript; charset=UTF-8');
         } else if (filePath.endsWith('.css')) {
           res.setHeader('Content-Type', 'text/css; charset=UTF-8');
+        } else if (filePath.endsWith('.map')) {
+          res.setHeader('Content-Type', 'application/json; charset=UTF-8');
         }
       }
     }));
 
-    // 3. Catch-all for any missing static file extensions: NEVER return index.html for missing .js/.css/assets files
+    // 4. Catch-all for any missing static file extensions: NEVER return index.html for missing .js/.css/assets files
     const staticExtensionRegex = /\.(js|mjs|cjs|css|map|json|png|jpg|jpeg|gif|svg|ico|webp|woff|woff2|ttf|eot|otf)(\?.*)?$/i;
-    app.get('*', (req, res, next) => {
-      if (staticExtensionRegex.test(req.path) || req.path.startsWith('/assets/')) {
+    app.use((req, res, next) => {
+      if (req.path.startsWith('/assets/') || staticExtensionRegex.test(req.path)) {
         console.warn(`[Static] 404: Missing static asset requested: ${req.path}`);
         return res.status(404).type('text/plain').send(`Static resource not found: ${req.path}`);
       }
       next();
     });
 
-    // 4. SPA Fallback: ONLY return index.html for non-API, non-asset frontend routes (e.g., /, /orders, /technicians, etc.)
+    // 5. SPA Fallback: ONLY return index.html for non-API, non-asset frontend routes (e.g., /, /orders, /technicians, etc.)
     app.get('*', (req, res) => {
       const indexPath = path.join(distPath, 'index.html');
       if (fs.existsSync(indexPath)) {
+        res.setHeader('Content-Type', 'text/html; charset=UTF-8');
         res.sendFile(indexPath);
       } else {
         console.error(`[Static] index.html not found at ${indexPath}`);
