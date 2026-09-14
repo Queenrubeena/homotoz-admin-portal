@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'path';
+import fs from 'fs';
 import { initializeApp, getApps, App } from 'firebase-admin/app';
 import { getAuth, Auth, UserRecord, UpdateRequest } from 'firebase-admin/auth';
 import { getFirestore, Firestore } from 'firebase-admin/firestore';
@@ -301,9 +302,9 @@ async function writeServerAuditLog(params: {
 
 async function startServer() {
   const app = express();
-  // Cloud Run dynamically injects process.env.PORT and requires binding to 0.0.0.0
-  const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
-  const HOST = process.env.HOST || '0.0.0.0';
+  // Port 3000 is hardcoded by the infrastructure (nginx proxies external traffic to port 3000)
+  const PORT = 3000;
+  const HOST = '0.0.0.0';
 
   app.use(express.json());
 
@@ -1705,8 +1706,23 @@ async function startServer() {
     }
   });
 
+  // ----------------------------------------------------------------------
+  // 15. API 404 Catch-All (Keep all /api/* routes strictly JSON 404, never index.html)
+  // ----------------------------------------------------------------------
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({
+      error: `API route not found: ${req.method} ${req.originalUrl}`
+    });
+  });
+
+  // ----------------------------------------------------------------------
   // Vite middleware for development vs Static serving for production
-  if (process.env.NODE_ENV !== 'production') {
+  // ----------------------------------------------------------------------
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.argv[1] && process.argv[1].endsWith('.cjs'));
+
+  if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -1714,10 +1730,71 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    // Resolve production distribution path reliably
+    const distPath = fs.existsSync(path.join(process.cwd(), 'dist', 'index.html'))
+      ? path.join(process.cwd(), 'dist')
+      : fs.existsSync(path.join(process.cwd(), 'index.html'))
+      ? process.cwd()
+      : path.join(process.cwd(), 'dist');
+
+    const assetsPath = path.join(distPath, 'assets');
+
+    console.log(`[Static] Production static serving enabled.`);
+    console.log(`[Static] distPath: ${distPath}`);
+    console.log(`[Static] assetsPath: ${assetsPath}`);
+
+    // 1. Serve dist/assets/* as real static files before SPA fallback with explicit Content-Type headers
+    app.use('/assets', express.static(assetsPath, {
+      immutable: true,
+      maxAge: '1y',
+      index: false,
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.js')) {
+          res.setHeader('Content-Type', 'application/javascript; charset=UTF-8');
+        } else if (filePath.endsWith('.css')) {
+          res.setHeader('Content-Type', 'text/css; charset=UTF-8');
+        }
+      }
+    }));
+
+    // Explicit 404 handler for missing /assets/* files: NEVER return index.html for missing assets!
+    app.use('/assets', (req, res) => {
+      console.warn(`[Static] 404: Asset not found: ${req.originalUrl}`);
+      res.status(404).type('text/plain').send(`Asset not found: ${req.originalUrl}`);
+    });
+
+    // 2. Serve root-level static files from distPath (favicon.ico, manifest.json, robots.txt, etc.)
+    app.use(express.static(distPath, {
+      index: false, // Do not auto-serve index.html for root path here; handled explicitly by SPA fallback below
+      maxAge: '1h',
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.js')) {
+          res.setHeader('Content-Type', 'application/javascript; charset=UTF-8');
+        } else if (filePath.endsWith('.css')) {
+          res.setHeader('Content-Type', 'text/css; charset=UTF-8');
+        }
+      }
+    }));
+
+    // 3. Catch-all for any missing static file extensions: NEVER return index.html for missing .js/.css/assets files
+    const staticExtensionRegex = /\.(js|mjs|cjs|css|map|json|png|jpg|jpeg|gif|svg|ico|webp|woff|woff2|ttf|eot|otf)(\?.*)?$/i;
+    app.get('*', (req, res, next) => {
+      if (staticExtensionRegex.test(req.path) || req.path.startsWith('/assets/')) {
+        console.warn(`[Static] 404: Missing static asset requested: ${req.path}`);
+        return res.status(404).type('text/plain').send(`Static resource not found: ${req.path}`);
+      }
+      next();
+    });
+
+    // 4. SPA Fallback: ONLY return index.html for non-API, non-asset frontend routes (e.g., /, /orders, /technicians, etc.)
     app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      const indexPath = path.join(distPath, 'index.html');
+      if (fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+      } else {
+        console.error(`[Static] index.html not found at ${indexPath}`);
+        res.status(500).type('text/plain').send('Application build artifact index.html not found on server.');
+      }
     });
   }
 

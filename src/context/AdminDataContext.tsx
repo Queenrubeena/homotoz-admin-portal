@@ -1566,22 +1566,26 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     technicianName?: string, 
     reason?: string
   ) => {
+    console.log('[AssignTech] 3. API function start: assignOrderTechnician called', {
+      orderId,
+      technicianId,
+      technicianName,
+      reason
+    });
+
     const now = new Date();
     const formattedDate = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-    const targetOrder = orders.find((o) => o.id === orderId);
-    if (!targetOrder) {
-      throw new Error(`Order ${orderId} not found`);
-    }
+    const targetOrder = orders.find((o) => o.id === orderId || String(o.id).trim().toLowerCase() === String(orderId).trim().toLowerCase());
 
-    const targetTech = technicians.find((t) => t.id === technicianId);
+    const targetTech = technicians.find((t) => t.id === technicianId || String(t.id).trim().toLowerCase() === String(technicianId).trim().toLowerCase());
     const techName = technicianName || targetTech?.name || 'Technician';
     const techPhone = targetTech?.phone || '';
     const techPhotoUrl = targetTech?.photoUrl || targetTech?.avatarUrl || '';
-    const previousTechId = targetOrder.technicianId;
-    const previousTechName = targetOrder.technicianName;
+    const previousTechId = targetOrder?.technicianId;
+    const previousTechName = targetOrder?.technicianName;
     const isReassignment = !!previousTechId && previousTechId !== technicianId;
 
-    console.log(`[AdminDataContext] assignOrderTechnician triggered: Order=${orderId}, Tech=${technicianId} (${techName}), Reassign=${isReassignment}`);
+    console.log(`[AdminDataContext] assignOrderTechnician calling API: Order=${orderId}, Tech=${technicianId} (${techName}), Reassign=${isReassignment}`);
 
     // 1. Dispatch through authenticated Cloud Run backend API first
     // Strictly NO direct Firestore mutation fallback for admin order mutations
@@ -1604,34 +1608,39 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
 
     // 2. Once backend mutation succeeds, update local Order state
-    const nextOrderStatus: Order['status'] = 
-      targetOrder.status === 'Pending' || targetOrder.status === 'Confirmed' 
-        ? 'Technician Assigned' 
-        : targetOrder.status;
+    let nextOrderStatus: Order['status'] = 'Technician Assigned';
+    let updatedOrder: Order | null = null;
 
-    const historyAction = isReassignment
-      ? `Reassigned to technician ${techName} (${technicianId}) from ${previousTechName || previousTechId}${reason ? ` - Reason: ${reason}` : ''}`
-      : `Assigned to technician ${techName} (${technicianId})${reason ? ` - Note: ${reason}` : ''}`;
+    if (targetOrder) {
+      nextOrderStatus = 
+        targetOrder.status === 'Pending' || targetOrder.status === 'Confirmed' 
+          ? 'Technician Assigned' 
+          : targetOrder.status;
 
-    const updatedOrder: Order = {
-      ...targetOrder,
-      technicianId,
-      technicianName: techName,
-      technicianPhone: techPhone,
-      technicianPhotoUrl: techPhotoUrl,
-      technicianAssignedAt: now.toISOString(),
-      status: nextOrderStatus,
-      history: [
-        ...(Array.isArray(targetOrder.history) ? targetOrder.history : []),
-        {
-          timestamp: formattedDate,
-          action: historyAction,
-          actor: 'Admin'
-        }
-      ]
-    };
+      const historyAction = isReassignment
+        ? `Reassigned to technician ${techName} (${technicianId}) from ${previousTechName || previousTechId}${reason ? ` - Reason: ${reason}` : ''}`
+        : `Assigned to technician ${techName} (${technicianId})${reason ? ` - Note: ${reason}` : ''}`;
 
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
+      updatedOrder = {
+        ...targetOrder,
+        technicianId,
+        technicianName: techName,
+        technicianPhone: techPhone,
+        technicianPhotoUrl: techPhotoUrl,
+        technicianAssignedAt: now.toISOString(),
+        status: nextOrderStatus,
+        history: [
+          ...(Array.isArray(targetOrder.history) ? targetOrder.history : []),
+          {
+            timestamp: formattedDate,
+            action: historyAction,
+            actor: 'Admin'
+          }
+        ]
+      };
+
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder! : o)));
+    }
 
     // 3. Update Technicians state
     let updatedPrevTech: Technician | null = null;
@@ -1680,35 +1689,43 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (updatedPrevTech) await saveTechnicianToFirestore(updatedPrevTech).catch((e) => console.warn('Prev tech save deferred:', e));
 
     // Automated notification to customer about technician assignment
-    triggerTechnicianAssignedNotification(
-      updatedOrder,
-      targetTech || ({ id: technicianId, name: techName, phone: techPhone } as any)
-    ).catch((err) => console.warn('Technician assignment notification dispatch deferred:', err));
+    if (updatedOrder) {
+      triggerTechnicianAssignedNotification(
+        updatedOrder,
+        targetTech || ({ id: technicianId, name: techName, phone: techPhone } as any)
+      ).catch((err) => console.warn('Technician assignment notification dispatch deferred:', err));
+    }
 
-    await logAuditEvent({
-      module: 'orders',
-      actionType: isReassignment ? 'TECHNICIAN_REASSIGNED' : 'TECHNICIAN_ASSIGNED',
-      targetId: orderId,
-      targetName: targetOrder.customerName,
-      description: isReassignment
-        ? `Reassigned order ${orderId} from technician ${previousTechName || previousTechId} to ${techName} (${technicianId}). Reason: ${reason || 'Operational reassignment'}`
-        : `Assigned technician ${techName} (${technicianId}) to order ${orderId}`,
-      beforeState: { technicianId: previousTechId, technicianName: previousTechName, orderStatus: targetOrder.status },
-      afterState: { technicianId, technicianName: techName, orderStatus: nextOrderStatus },
-      metadata: { orderId, previousTechId, previousTechName, newTechnicianId: technicianId, newTechnicianName: techName, reason }
-    }).catch((e) => console.warn('Audit log deferred:', e));
+    if (targetOrder) {
+      await logAuditEvent({
+        module: 'orders',
+        actionType: isReassignment ? 'TECHNICIAN_REASSIGNED' : 'TECHNICIAN_ASSIGNED',
+        targetId: orderId,
+        targetName: targetOrder.customerName,
+        description: isReassignment
+          ? `Reassigned order ${orderId} from technician ${previousTechName || previousTechId} to ${techName} (${technicianId}). Reason: ${reason || 'Operational reassignment'}`
+          : `Assigned technician ${techName} (${technicianId}) to order ${orderId}`,
+        beforeState: { technicianId: previousTechId, technicianName: previousTechName, orderStatus: targetOrder.status },
+        afterState: { technicianId, technicianName: techName, orderStatus: nextOrderStatus },
+        metadata: { orderId, previousTechId, previousTechName, newTechnicianId: technicianId, newTechnicianName: techName, reason }
+      }).catch((e) => console.warn('Audit log deferred:', e));
+    }
   };
 
   const unassignOrderTechnician = async (orderId: string, reason?: string) => {
+    console.log('[AssignTech] 3. API function start: unassignOrderTechnician called', {
+      orderId,
+      reason
+    });
+
     const now = new Date();
     const formattedDate = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-    const targetOrder = orders.find((o) => o.id === orderId);
-    if (!targetOrder || !targetOrder.technicianId) return;
+    const targetOrder = orders.find((o) => o.id === orderId || String(o.id).trim().toLowerCase() === String(orderId).trim().toLowerCase());
 
-    const previousTechId = targetOrder.technicianId;
-    const previousTechName = targetOrder.technicianName;
+    const previousTechId = targetOrder?.technicianId;
+    const previousTechName = targetOrder?.technicianName;
 
-    console.log(`[AdminDataContext] unassignOrderTechnician triggered: Order=${orderId}, PreviousTech=${previousTechId}`);
+    console.log(`[AdminDataContext] unassignOrderTechnician calling API: Order=${orderId}, PreviousTech=${previousTechId}`);
 
     // 1. Dispatch through authenticated Cloud Run backend API first
     // Strictly NO direct Firestore mutation fallback for admin order mutations

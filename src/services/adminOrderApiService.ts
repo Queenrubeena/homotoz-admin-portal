@@ -114,6 +114,13 @@ async function callOrderApi<T>(endpointPath: string, body: Record<string, any>):
   console.log(`[AdminOrderApi] Request Method: POST`);
   console.log(`[AdminOrderApi] Request URL: ${fullUrl}`);
   console.log(`[AdminOrderApi] Request Payload:`, body);
+  console.log('[AssignTech] 4. before fetch(): executing HTTP request', {
+    url: fullUrl,
+    method: 'POST',
+    endpoint: endpointPath,
+    hasToken: !!token,
+    payload: body
+  });
 
   let response: Response;
   try {
@@ -158,6 +165,7 @@ async function callOrderApi<T>(endpointPath: string, body: Record<string, any>):
  * Assign or unassign technician via Cloud Run API
  */
 export async function apiAssignOrderTechnician(params: AssignTechnicianApiParams): Promise<OrderApiResponse> {
+  console.log('[AssignTech] 3. API function start: apiAssignOrderTechnician called', params);
   return callOrderApi<OrderApiResponse>('/api/admin/orders/assign-technician', params);
 }
 

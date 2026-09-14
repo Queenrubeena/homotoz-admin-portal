@@ -307,8 +307,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   const assignableTechnicians = useMemo(() => {
     if (!activeOrderForDetail) return [];
     const query = techSearchQuery.toLowerCase().trim();
-    return (technicians || []).filter((tech) => {
-      if (!tech.isActive) return false;
+    const filtered = (technicians || []).filter((tech) => {
+      // Treat active as default unless explicitly false
+      if (tech.isActive === false) return false;
       
       const techSpecs = tech.specialization || [];
       if (techFilterMatchCategoryOnly && activeOrderForDetail.category) {
@@ -328,15 +329,42 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
 
       return true;
     });
+
+    // Fall back to all active technicians if category filter produced 0 results
+    if (filtered.length === 0 && (technicians || []).length > 0 && techFilterMatchCategoryOnly) {
+      return (technicians || []).filter((t) => t.isActive !== false);
+    }
+
+    return filtered.length > 0 ? filtered : (technicians || []);
   }, [technicians, activeOrderForDetail, techFilterMatchCategoryOnly, techSearchQuery]);
 
   // Handle Assign / Reassign Submit
   const handleAssignTechnicianSubmit = async () => {
-    if (!activeOrderForDetail || !selectedTechId) return;
-    const targetTech = technicians.find((t) => t.id === selectedTechId);
-    if (!targetTech) return;
+    console.log('[AssignTech] 2. handler start: handleAssignTechnicianSubmit triggered', {
+      activeOrderId: activeOrderForDetail?.id,
+      selectedTechId,
+      assignmentNotes,
+      techniciansCount: technicians?.length
+    });
 
-    console.log(`[OrdersPage] Triggering assignOrderTechnician for Order ${activeOrderForDetail.id} to Tech ${selectedTechId} (${targetTech.name})`);
+    if (!activeOrderForDetail) {
+      console.error('[AssignTech] 2. handler start error: activeOrderForDetail is null');
+      setAssignTechError('No order selected.');
+      return;
+    }
+
+    if (!selectedTechId) {
+      console.warn('[AssignTech] 2. handler start validation: No technician selected');
+      setAssignTechError('Please select a technician from the list above before confirming assignment.');
+      return;
+    }
+
+    const targetTech = technicians.find(
+      (t) => t.id === selectedTechId || String(t.id).trim().toLowerCase() === String(selectedTechId).trim().toLowerCase()
+    );
+    const techName = targetTech?.name || selectedTechId;
+
+    console.log(`[OrdersPage] Triggering assignOrderTechnician for Order ${activeOrderForDetail.id} to Tech ${selectedTechId} (${techName})`);
     setIsAssigningTech(true);
     setAssignTechError(null);
 
@@ -344,16 +372,18 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       await assignOrderTechnician(
         activeOrderForDetail.id,
         selectedTechId,
-        targetTech.name,
+        techName,
         assignmentNotes.trim() || undefined
       );
 
       console.log(`[OrdersPage] Technician assigned successfully for Order ${activeOrderForDetail.id}`);
+      // Do not close modal until API response succeeds
       setIsAssignTechModalOpen(false);
       setSelectedTechId('');
       setAssignmentNotes('');
     } catch (err: any) {
       console.error(`[OrdersPage] Failed to assign technician for Order ${activeOrderForDetail.id}:`, err);
+      // Keep modal open and display error in UI
       setAssignTechError(err?.message || 'Failed to assign technician via backend API');
     } finally {
       setIsAssigningTech(false);
@@ -362,7 +392,17 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
 
   // Handle Unassign Submit
   const handleUnassignTechnicianSubmit = async () => {
-    if (!activeOrderForDetail || !activeOrderForDetail.technicianId) return;
+    console.log('[AssignTech] 2. handler start: handleUnassignTechnicianSubmit triggered', {
+      activeOrderId: activeOrderForDetail?.id,
+      technicianId: activeOrderForDetail?.technicianId,
+      unassignReason
+    });
+
+    if (!activeOrderForDetail) {
+      console.error('[AssignTech] 2. handler start error: activeOrderForDetail is null');
+      setUnassignTechError('No order selected.');
+      return;
+    }
 
     console.log(`[OrdersPage] Triggering unassignOrderTechnician for Order ${activeOrderForDetail.id}`);
     setIsUnassigningTech(true);
@@ -873,8 +913,14 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                     {hasPermission('orders', 'edit') && (
                       <div className="pt-2 flex items-center gap-2">
                         <button
+                          id="open-assign-tech-modal-btn"
                           onClick={() => {
-                            setSelectedTechId(activeOrderForDetail.technicianId || '');
+                            const defaultTech = activeOrderForDetail.technicianId || (assignableTechnicians[0]?.id) || (technicians[0]?.id) || '';
+                            console.log('[OrdersPage] Open Assign Technician modal clicked', {
+                              orderId: activeOrderForDetail.id,
+                              defaultTech
+                            });
+                            setSelectedTechId(defaultTech);
                             setAssignmentNotes('');
                             setAssignTechError(null);
                             setIsAssignTechModalOpen(true);
@@ -885,6 +931,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                         </button>
                         {activeOrderForDetail.technicianName && (
                           <button
+                            id="open-unassign-tech-modal-btn"
                             onClick={() => {
                               setUnassignReason('');
                               setUnassignTechError(null);
@@ -1223,7 +1270,11 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                   return (
                     <div
                       key={tech.id}
-                      onClick={() => setSelectedTechId(tech.id)}
+                      onClick={() => {
+                        console.log('[AssignTech] Technician card selected:', { techId: tech.id, techName: tech.name });
+                        setSelectedTechId(tech.id);
+                        setAssignTechError(null);
+                      }}
                       className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
                         isSelected
                           ? 'border-blue-600 bg-blue-50/60 ring-2 ring-blue-500/20'
@@ -1335,9 +1386,17 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                 Cancel
               </button>
               <button
+                id="assign-technician-submit-btn"
                 type="button"
-                disabled={!selectedTechId || isAssigningTech}
-                onClick={handleAssignTechnicianSubmit}
+                disabled={isAssigningTech}
+                onClick={() => {
+                  console.log('[AssignTech] 1. button click: Assign Technician button clicked', {
+                    orderId: activeOrderForDetail.id,
+                    selectedTechId,
+                    isAssigningTech
+                  });
+                  handleAssignTechnicianSubmit();
+                }}
                 className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow-sm cursor-pointer transition-colors flex items-center gap-2"
               >
                 {isAssigningTech ? (
@@ -1409,9 +1468,17 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                 Cancel
               </button>
               <button
+                id="unassign-technician-submit-btn"
                 type="button"
                 disabled={isUnassigningTech}
-                onClick={handleUnassignTechnicianSubmit}
+                onClick={() => {
+                  console.log('[AssignTech] 1. button click: Unassign Technician button clicked', {
+                    orderId: activeOrderForDetail.id,
+                    technicianId: activeOrderForDetail.technicianId,
+                    isUnassigningTech
+                  });
+                  handleUnassignTechnicianSubmit();
+                }}
                 className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow-sm cursor-pointer flex items-center gap-2"
               >
                 {isUnassigningTech ? (
