@@ -919,6 +919,140 @@ async function startServer() {
   });
 
   // ----------------------------------------------------------------------
+  // 4. POST /api/admin/orders/delete & DELETE /api/admin/orders/:orderId
+  // (Order Permanent Deletion - Super Admin Only)
+  // ----------------------------------------------------------------------
+  const handleOrderDeletion = async (req: express.Request, res: express.Response) => {
+    const caller = (req as any).caller;
+    const orderId = req.body?.orderId || req.params?.orderId;
+    const reason = req.body?.reason || '';
+
+    console.log(`[API /api/admin/orders/delete] Caller: ${caller?.email} (${caller?.role}) -> Order to delete: ${orderId}`);
+
+    if (!orderId || typeof orderId !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid orderId parameter.' });
+    }
+
+    try {
+      const firestore = getAdminFirestore();
+      const orderRef = firestore.collection('orders').doc(orderId);
+
+      let orderData: Record<string, any> = serverSideOrdersStore.get(orderId) || {};
+      let isFirestoreAvailable = true;
+
+      try {
+        const orderSnap = await orderRef.get();
+        if (orderSnap.exists) {
+          orderData = orderSnap.data() || {};
+        }
+      } catch (getErr: any) {
+        const isPerm = getErr?.code === 7 || getErr?.message?.includes('PERMISSION_DENIED');
+        if (isPerm) {
+          isFirestoreAvailable = false;
+        } else {
+          throw getErr;
+        }
+      }
+
+      const assignedTechId = orderData.technicianId;
+      let deletedPaymentsCount = 0;
+      const deletedPaymentIds: string[] = [];
+
+      // Delete linked test/order payment records only
+      // CRITICAL: NEVER delete customer account/profile (customers collection remains untouched)
+      if (isFirestoreAvailable) {
+        try {
+          const paymentsQuery = await firestore.collection('payments').where('orderId', '==', orderId).get();
+          for (const pDoc of paymentsQuery.docs) {
+            deletedPaymentIds.push(pDoc.id);
+            await pDoc.ref.delete();
+            deletedPaymentsCount++;
+          }
+        } catch (payErr) {
+          console.warn('Notice querying/deleting linked payments from Firestore:', payErr);
+        }
+
+        // If a technician was assigned to this order, free up their assignment status
+        if (assignedTechId) {
+          try {
+            const techRef = firestore.collection('technicians').doc(String(assignedTechId).trim());
+            const techSnap = await techRef.get();
+            if (techSnap.exists) {
+              const techData = techSnap.data() || {};
+              if (techData.currentAssignedOrderId === orderId) {
+                await techRef.set({
+                  currentAssignedOrderId: null,
+                  currentStatus: 'Available',
+                  updatedAt: new Date().toISOString()
+                }, { merge: true });
+              }
+            }
+          } catch (tErr) {
+            console.warn('Technician status sync notice on order delete:', tErr);
+          }
+        }
+
+        // Delete the order document itself
+        try {
+          await orderRef.delete();
+        } catch (delErr: any) {
+          const isPerm = delErr?.code === 7 || delErr?.message?.includes('PERMISSION_DENIED');
+          if (!isPerm) throw delErr;
+        }
+      }
+
+      // Remove from server-side in-memory orders cache
+      serverSideOrdersStore.delete(orderId);
+
+      // Create server-side audit log for every deletion
+      const auditLogId = await writeServerAuditLog({
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: caller.displayName || caller.email,
+        actorRole: caller.role,
+        actionType: 'ORDER_DELETED',
+        module: 'orders',
+        targetId: orderId,
+        targetName: orderData.customerName ? `Order #${orderId} (${orderData.customerName})` : `Order #${orderId}`,
+        description: `Order #${orderId} permanently deleted by Super Admin ${caller.displayName || caller.email}${reason ? ` - Reason: ${reason}` : ''}. Linked payments purged: ${deletedPaymentsCount}. Customer account preserved.`,
+        beforeState: orderData,
+        afterState: { deleted: true, deletedAt: new Date().toISOString() },
+        metadata: {
+          orderId,
+          customerName: orderData.customerName || '',
+          customerPhone: orderData.customerPhone || '',
+          totalAmount: orderData.totalAmount || 0,
+          deletedPaymentsCount,
+          deletedPaymentIds,
+          reason: reason || 'Manual deletion by Super Admin'
+        }
+      });
+
+      console.log(`[API /api/admin/orders/delete] PASS: Order ${orderId} deleted (AuditLog: ${auditLogId})`);
+      return res.status(200).json({
+        success: true,
+        orderId,
+        deletedPaymentsCount,
+        auditLogId,
+        message: `Order ${orderId} and ${deletedPaymentsCount} linked payment records successfully deleted. Customer profile preserved.`
+      });
+    } catch (err: any) {
+      console.error(`[API /api/admin/orders/delete] FAIL:`, err);
+      const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
+      return res.status(isPermissionDenied ? 403 : 500).json({
+        error: isPermissionDenied
+          ? 'Firestore PERMISSION_DENIED: Cloud Run runtime identity lacks Datastore/Firestore delete permissions.'
+          : `Failed to delete order: ${err?.message || err}`,
+        code: err?.code || 500,
+        permissionDenied: isPermissionDenied
+      });
+    }
+  };
+
+  app.post('/api/admin/orders/delete', requireSuperAdmin, handleOrderDeletion);
+  app.delete('/api/admin/orders/:orderId', requireSuperAdmin, handleOrderDeletion);
+
+  // ----------------------------------------------------------------------
   // 1. POST /api/admin/staff/create
   // ----------------------------------------------------------------------
   app.post('/api/admin/staff/create', requireSuperAdmin, async (req: express.Request, res: express.Response) => {

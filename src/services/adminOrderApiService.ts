@@ -182,3 +182,28 @@ export async function apiUpdateOrderStatus(params: UpdateOrderStatusApiParams): 
 export async function apiUpdateOrderPayment(params: UpdateOrderPaymentApiParams): Promise<OrderApiResponse> {
   return callOrderApi<OrderApiResponse>('/api/admin/orders/payment', params);
 }
+
+export interface DeleteOrderApiParams {
+  orderId: string;
+  reason?: string;
+}
+
+export interface DeleteOrderApiResponse {
+  success: boolean;
+  orderId: string;
+  deletedPaymentsCount?: number;
+  auditLogId?: string | null;
+  message?: string;
+  error?: string;
+}
+
+/**
+ * Permanently delete an order and linked payment records via Cloud Run API (Super Admin Only).
+ * Server-side Firebase Admin SDK executes deletion and writes an immutable audit log.
+ * Never touches the customer account/profile.
+ */
+export async function apiDeleteOrder(params: DeleteOrderApiParams): Promise<DeleteOrderApiResponse> {
+  console.log('[AdminOrderApi] Calling apiDeleteOrder:', params);
+  return callOrderApi<DeleteOrderApiResponse>('/api/admin/orders/delete', params);
+}
+

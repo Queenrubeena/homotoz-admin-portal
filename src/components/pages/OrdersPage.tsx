@@ -48,6 +48,29 @@ const ORDER_STATUSES: OrderStatus[] = [
   'Cancelled'
 ];
 
+export const ORDER_FILTER_TABS = ['All', 'Active', 'Completed', 'Cancelled', 'Test/Trial'] as const;
+export type OrderFilterTab = typeof ORDER_FILTER_TABS[number];
+
+export const isTestOrTrialOrder = (order: Order): boolean => {
+  if (!order) return false;
+  if ((order as any).isTest === true || (order as any).isTrial === true) return true;
+  if (order.orderType === 'Test' || order.orderType === 'Trial') return true;
+  const id = (order.id || '').toLowerCase();
+  const name = (order.customerName || '').toLowerCase();
+  const email = (order.customerEmail || '').toLowerCase();
+  const phone = (order.customerPhone || '');
+  const summary = (order.itemSummary || '').toLowerCase();
+  const notes = (order.notes || '').toLowerCase();
+
+  if (id.includes('test') || id.includes('trial') || id.includes('demo')) return true;
+  if (name.includes('test') || name.includes('trial') || name.includes('demo')) return true;
+  if (email.includes('test') || email.includes('trial')) return true;
+  if (summary.includes('test') || summary.includes('trial') || summary.includes('demo')) return true;
+  if (notes.includes('test') || notes.includes('trial')) return true;
+  if (phone.includes('0000000000') || phone.includes('9999999999')) return true;
+  return false;
+};
+
 interface OrdersPageProps {
   isCreateModalOpenFromOutside?: boolean;
   onCloseCreateModalOutside?: () => void;
@@ -63,6 +86,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     updateOrderStatus,
     assignOrderTechnician,
     unassignOrderTechnician,
+    deleteOrder,
+    refreshOrders,
     recordOrderPaymentTransaction,
     voidPaymentTransaction,
     adjustPaymentTransaction,
@@ -84,6 +109,14 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   const [selectedTechFilter, setSelectedTechFilter] = useState<string>('All');
   const [selectedPaymentStatusFilter, setSelectedPaymentStatusFilter] = useState<string>('All');
   const [localSearch, setLocalSearch] = useState<string>('');
+
+  // Delete Order state (Super Admin Only)
+  const [orderToDelete, setOrderToDelete] = useState<Order | null>(null);
+  const [deleteConfirmationText, setDeleteConfirmationText] = useState<string>('');
+  const [deleteAcknowledged, setDeleteAcknowledged] = useState<boolean>(false);
+  const [deleteReason, setDeleteReason] = useState<string>('');
+  const [isDeletingOrder, setIsDeletingOrder] = useState<boolean>(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Active Order Details state
   const [activeOrderForDetail, setActiveOrderForDetail] = useState<Order | null>(null);
@@ -161,7 +194,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     advancePaid: 1000,
     preferredSlot: 'Tomorrow, 10:00 AM - 01:00 PM',
     paymentMethod: 'UPI' as Order['paymentMethod'],
-    notes: ''
+    notes: '',
+    isTest: false
   });
 
   const resetCreateForm = () => {
@@ -176,7 +210,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       advancePaid: 1000,
       preferredSlot: 'Tomorrow, 10:00 AM - 01:00 PM',
       paymentMethod: 'UPI',
-      notes: ''
+      notes: '',
+      isTest: false
     });
   };
 
@@ -215,17 +250,73 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       paymentStatus,
       paymentMethod: createFormData.paymentMethod,
       preferredSlot: createFormData.preferredSlot,
-      itemSummary: createFormData.itemSummary || `${createFormData.category} Standard Setup`
+      itemSummary: createFormData.itemSummary || `${createFormData.category} Standard Setup`,
+      isTest: createFormData.isTest,
+      orderType: createFormData.isTest ? 'Test' : 'Standard'
     });
 
     handleCloseCreateModal();
   };
 
+  const handleDeleteOrderConfirm = async () => {
+    if (!orderToDelete || !isSuperAdmin) return;
+    setIsDeletingOrder(true);
+    setDeleteError(null);
+
+    try {
+      await deleteOrder(orderToDelete.id, deleteReason || 'Manual deletion by Super Admin');
+      if (activeOrderForDetail?.id === orderToDelete.id) {
+        setActiveOrderForDetail(null);
+      }
+      setOrderToDelete(null);
+      setDeleteConfirmationText('');
+      setDeleteAcknowledged(false);
+      setDeleteReason('');
+    } catch (err: any) {
+      console.error('Failed to delete order:', err);
+      setDeleteError(err?.message || 'Failed to delete order. Please try again.');
+    } finally {
+      setIsDeletingOrder(false);
+    }
+  };
+
+  // Filter tab counts
+  const filterCounts = useMemo(() => {
+    const all = orders.length;
+    const active = orders.filter((o) => !isTestOrTrialOrder(o) && o.status !== 'Completed' && o.status !== 'Cancelled').length;
+    const completed = orders.filter((o) => !isTestOrTrialOrder(o) && o.status === 'Completed').length;
+    const cancelled = orders.filter((o) => !isTestOrTrialOrder(o) && o.status === 'Cancelled').length;
+    const testTrial = orders.filter((o) => isTestOrTrialOrder(o)).length;
+
+    return {
+      All: all,
+      Active: active,
+      Completed: completed,
+      Cancelled: cancelled,
+      'Test/Trial': testTrial
+    };
+  }, [orders]);
+
   // Filtered orders list
   const filteredOrders = useMemo(() => {
     const query = (localSearch || globalSearchQuery).toLowerCase().trim();
     return orders.filter((order) => {
-      const matchStatus = selectedStatusTab === 'All' || order.status === selectedStatusTab;
+      const isTest = isTestOrTrialOrder(order);
+
+      // Status tab matching: All, Active, Completed, Cancelled, Test/Trial
+      let matchTab = true;
+      if (selectedStatusTab === 'All') {
+        matchTab = true;
+      } else if (selectedStatusTab === 'Active') {
+        matchTab = !isTest && order.status !== 'Completed' && order.status !== 'Cancelled';
+      } else if (selectedStatusTab === 'Completed') {
+        matchTab = !isTest && order.status === 'Completed';
+      } else if (selectedStatusTab === 'Cancelled') {
+        matchTab = !isTest && order.status === 'Cancelled';
+      } else if (selectedStatusTab === 'Test/Trial') {
+        matchTab = isTest;
+      }
+
       const matchCategory = selectedCategoryFilter === 'All' || order.category === selectedCategoryFilter;
       const matchTech =
         selectedTechFilter === 'All' ||
@@ -233,16 +324,18 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       const matchPaymentStatus =
         selectedPaymentStatusFilter === 'All' || order.paymentStatus === selectedPaymentStatusFilter;
 
+      // Search by Order ID, customer name, phone
       const matchQuery =
         !query ||
         order.id.toLowerCase().includes(query) ||
         order.customerName.toLowerCase().includes(query) ||
-        order.customerPhone.includes(query) ||
+        order.customerPhone.toLowerCase().includes(query) ||
+        (order.customerEmail && order.customerEmail.toLowerCase().includes(query)) ||
         (order.technicianName && order.technicianName.toLowerCase().includes(query)) ||
-        order.serviceAddress.toLowerCase().includes(query) ||
+        (order.serviceAddress && order.serviceAddress.toLowerCase().includes(query)) ||
         (order.itemSummary && order.itemSummary.toLowerCase().includes(query));
 
-      return matchStatus && matchCategory && matchTech && matchPaymentStatus && matchQuery;
+      return matchTab && matchCategory && matchTech && matchPaymentStatus && matchQuery;
     });
   }, [
     orders,
@@ -568,7 +661,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                 type="text"
                 value={localSearch}
                 onChange={(e) => setLocalSearch(e.target.value)}
-                placeholder="Search by Order ID, customer, phone, address, technician..."
+                placeholder="Search by Order ID, customer name, phone..."
                 className="w-full pl-9 pr-4 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all placeholder:text-slate-400 text-slate-800"
               />
             </div>
@@ -619,10 +712,10 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             </div>
           </div>
 
-          {/* Status Tabs Navigation */}
+          {/* Status Tabs Navigation: All, Active, Completed, Cancelled, Test/Trial */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs border-t border-slate-100 pt-2.5">
-            {['All', ...ORDER_STATUSES].map((tab) => {
-              const count = tab === 'All' ? orders.length : orders.filter((o) => o.status === tab).length;
+            {ORDER_FILTER_TABS.map((tab) => {
+              const count = filterCounts[tab] || 0;
               return (
                 <button
                   key={tab}
@@ -679,7 +772,14 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                   return (
                     <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="px-3.5 py-3.5 font-bold text-blue-600 whitespace-nowrap">
-                        {order.id}
+                        <div className="flex items-center gap-1.5">
+                          <span>{order.id}</span>
+                          {isTestOrTrialOrder(order) && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                              Test/Trial
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3.5 py-3.5">
                         <div className="font-semibold text-slate-900 truncate max-w-[140px]">
@@ -730,16 +830,34 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                         <Badge status={order.status} size="sm" />
                       </td>
                       <td className="px-3.5 py-3.5 text-right whitespace-nowrap">
-                        <button
-                          onClick={() => {
-                            setActiveOrderForDetail(order);
-                            setActiveDetailTab('overview');
-                          }}
-                          className="px-2.5 py-1 text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg transition-colors inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          Details & Ledger
-                        </button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => {
+                              setActiveOrderForDetail(order);
+                              setActiveDetailTab('overview');
+                            }}
+                            className="px-2.5 py-1 text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg transition-colors inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Details & Ledger
+                          </button>
+                          {isSuperAdmin && (
+                            <button
+                              onClick={() => {
+                                setOrderToDelete(order);
+                                setDeleteConfirmationText('');
+                                setDeleteAcknowledged(false);
+                                setDeleteReason('');
+                                setDeleteError(null);
+                              }}
+                              title="Delete Order (Super Admin Only)"
+                              className="px-2 py-1 text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -770,23 +888,40 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                 </span>
               </div>
 
-              {/* Status Update Quick Dropdown */}
-              {hasPermission('orders', 'edit') && (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-600">Update Status:</span>
-                  <select
-                    value={activeOrderForDetail.status}
-                    onChange={(e) => updateOrderStatus(activeOrderForDetail.id, e.target.value as OrderStatus)}
-                    className="text-xs font-semibold bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none text-slate-800"
+              {/* Status Update Quick Dropdown & Super Admin Delete Action */}
+              <div className="flex flex-wrap items-center gap-2">
+                {hasPermission('orders', 'edit') && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-600">Update Status:</span>
+                    <select
+                      value={activeOrderForDetail.status}
+                      onChange={(e) => updateOrderStatus(activeOrderForDetail.id, e.target.value as OrderStatus)}
+                      className="text-xs font-semibold bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none text-slate-800"
+                    >
+                      {ORDER_STATUSES.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {isSuperAdmin && (
+                  <button
+                    onClick={() => {
+                      setOrderToDelete(activeOrderForDetail);
+                      setDeleteConfirmationText('');
+                      setDeleteAcknowledged(false);
+                      setDeleteReason('');
+                      setDeleteError(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
                   >
-                    {ORDER_STATUSES.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Order
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Navigation Tabs in Order Details */}
@@ -1285,9 +1420,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                     >
                       <div className="flex items-center gap-3">
                         {/* Avatar */}
-                        {tech.photoURL ? (
+                        {tech.photoUrl ? (
                           <img
-                            src={tech.photoURL}
+                            src={tech.photoUrl}
                             alt={tech.name}
                             className="w-10 h-10 rounded-full object-cover border border-slate-200"
                             referrerPolicy="no-referrer"
@@ -1861,6 +1996,21 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                 <option value="Cash on Service">Cash on Service</option>
               </select>
             </div>
+
+            <div className="col-span-full">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer p-2.5 rounded-lg bg-slate-50 border border-slate-200 hover:bg-slate-100 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={createFormData.isTest}
+                  onChange={(e) => setCreateFormData({ ...createFormData, isTest: e.target.checked })}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer"
+                />
+                <div>
+                  <span className="font-semibold text-slate-800">Mark as Test / Trial Order</span>
+                  <p className="text-[10px] text-slate-500">Categorizes under Test/Trial filter tab for easy review and safe manual purging.</p>
+                </div>
+              </label>
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
@@ -1880,6 +2030,165 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
           </div>
         </form>
       </Modal>
+
+      {/* Two-Step Permanent Order Deletion Modal (Super Admin Only) */}
+      {orderToDelete && (
+        <Modal
+          isOpen={true}
+          onClose={() => {
+            if (!isDeletingOrder) {
+              setOrderToDelete(null);
+              setDeleteConfirmationText('');
+              setDeleteAcknowledged(false);
+              setDeleteReason('');
+              setDeleteError(null);
+            }
+          }}
+          title="Delete Order Record"
+          subtitle={`Order ID: ${orderToDelete.id} • Customer: ${orderToDelete.customerName}`}
+          maxWidth="lg"
+        >
+          <div className="space-y-4 text-xs text-slate-700">
+            {/* Warning Banner */}
+            <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h4 className="text-xs font-bold text-rose-900">Irreversible Action: Permanent Order Deletion</h4>
+                <p className="text-[11px] text-rose-800 leading-relaxed">
+                  This action will permanently delete the order document <strong className="font-mono text-rose-950">{orderToDelete.id}</strong> and purge linked test payment records via Cloud Run backend API.
+                </p>
+                <div className="pt-1 text-[11px] text-emerald-800 font-medium flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>The customer account & profile (<strong>{orderToDelete.customerName}</strong>) will NOT be deleted.</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Target Order Summary Card */}
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+              <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Target Order Summary</div>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Order ID</span>
+                  <span className="font-mono font-bold text-slate-900">{orderToDelete.id}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Customer Name</span>
+                  <span className="font-semibold text-slate-900">{orderToDelete.customerName}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Customer Phone</span>
+                  <span className="font-mono text-slate-700">{orderToDelete.customerPhone}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Total Amount</span>
+                  <span className="font-bold text-slate-900">₹{Number(orderToDelete.totalAmount || 0).toLocaleString('en-IN')}</span>
+                </div>
+              </div>
+              {isTestOrTrialOrder(orderToDelete) && (
+                <div className="pt-1">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                    <Star className="w-3 h-3 text-amber-700" />
+                    Classified as Test / Trial Order
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Optional Deletion Reason */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Reason for Deletion <span className="text-slate-400 font-normal">(Recorded in server audit log)</span>
+              </label>
+              <input
+                type="text"
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="e.g. Test / trial booking cleanup, duplicate test entry, customer request..."
+                disabled={isDeletingOrder}
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 disabled:bg-slate-100 text-slate-800"
+              />
+            </div>
+
+            {/* Two-Step Confirmation Checklist & Typing Guard */}
+            <div className="p-3.5 bg-amber-50/80 border border-amber-200 rounded-xl space-y-3">
+              <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={deleteAcknowledged}
+                  onChange={(e) => setDeleteAcknowledged(e.target.checked)}
+                  disabled={isDeletingOrder}
+                  className="mt-0.5 rounded border-amber-300 text-rose-600 focus:ring-rose-500 w-4 h-4 cursor-pointer"
+                />
+                <span className="text-xs text-amber-900 leading-snug">
+                  <strong>First Confirmation:</strong> I confirm that I want to delete order <span className="font-mono font-bold text-amber-950">{orderToDelete.id}</span> for customer <strong className="text-amber-950">{orderToDelete.customerName}</strong>.
+                </span>
+              </label>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-amber-950 mb-1">
+                  <strong>Second Confirmation:</strong> Type <span className="font-mono font-bold text-rose-700">DELETE</span> below to unlock permanent deletion:
+                </label>
+                <input
+                  type="text"
+                  value={deleteConfirmationText}
+                  onChange={(e) => setDeleteConfirmationText(e.target.value)}
+                  placeholder="Type DELETE to confirm"
+                  disabled={isDeletingOrder}
+                  className="w-full px-3 py-2 text-xs font-mono font-bold uppercase tracking-wider border border-amber-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 text-rose-900"
+                />
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            {/* Modal Footer Buttons */}
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderToDelete(null);
+                  setDeleteConfirmationText('');
+                  setDeleteAcknowledged(false);
+                  setDeleteReason('');
+                  setDeleteError(null);
+                }}
+                disabled={isDeletingOrder}
+                className="px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteOrderConfirm}
+                disabled={
+                  !deleteAcknowledged ||
+                  deleteConfirmationText.trim().toUpperCase() !== 'DELETE' ||
+                  isDeletingOrder
+                }
+                className="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs shadow-rose-600/20"
+              >
+                {isDeletingOrder ? (
+                  <>
+                    <RotateCcw className="w-3.5 h-3.5 animate-spin" />
+                    Deleting Order...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Permanently Delete Order
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

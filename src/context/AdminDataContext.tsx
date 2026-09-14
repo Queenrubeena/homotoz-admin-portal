@@ -117,7 +117,8 @@ import { logAuditEvent } from '../services/adminManagementService';
 import {
   apiAssignOrderTechnician,
   apiUpdateOrderStatus,
-  apiUpdateOrderPayment
+  apiUpdateOrderPayment,
+  apiDeleteOrder
 } from '../services/adminOrderApiService';
 import {
   triggerOrderPlacedNotification,
@@ -260,6 +261,8 @@ interface AdminDataContextType {
   updateOrderStatus: (orderId: string, status: Order['status']) => Promise<void>;
   assignOrderTechnician: (orderId: string, technicianId: string, technicianName?: string, reason?: string) => Promise<void>;
   unassignOrderTechnician: (orderId: string, reason?: string) => Promise<void>;
+  deleteOrder: (orderId: string, reason?: string) => Promise<void>;
+  refreshOrders: () => Promise<void>;
   recordOrderPayment: (orderId: string, amount: number, method: Order['paymentMethod']) => Promise<void>;
 
   // Customers
@@ -1774,6 +1777,69 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     if (updatedPrevTech) await saveTechnicianToFirestore(updatedPrevTech).catch((e) => console.warn('Prev tech save deferred:', e));
     // Server-side firebase-admin creates the audit log record during apiAssignOrderTechnician unassignment mutation.
+  };
+
+  const refreshOrders = useCallback(async () => {
+    try {
+      const freshOrders = await fetchOrdersFromFirestore();
+      if (freshOrders) {
+        setOrders(freshOrders);
+      }
+    } catch (err) {
+      console.warn('Notice refreshing orders:', err);
+    }
+  }, []);
+
+  const deleteOrder = async (orderId: string, reason?: string) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+    if (!targetOrder) {
+      console.warn(`[AdminDataContext] Order ${orderId} not found in state.`);
+    }
+
+    console.log(`[AdminDataContext] deleteOrder calling Cloud Run API for Order: ${orderId}`);
+
+    try {
+      // 1. Call Cloud Run backend API (Super Admin only, ADC write, audit logged server-side)
+      const res = await apiDeleteOrder({ orderId, reason });
+      console.log(`[AdminDataContext] deleteOrder API success:`, res);
+    } catch (apiErr: any) {
+      console.error(`[AdminDataContext] deleteOrder API failed for Order ${orderId}:`, apiErr);
+      const errorMsg = apiErr?.message || `Failed to delete order via backend API (${apiErr?.status || 'error'})`;
+      addToast('error', 'Order Deletion Failed', errorMsg);
+      throw apiErr;
+    }
+
+    // 2. Remove order and linked payments from local state
+    setOrders((prev) => prev.filter((o) => o.id !== orderId));
+    setPayments((prev) => prev.filter((p) => p.orderId !== orderId));
+
+    // 3. If a technician was assigned to this order, free up local technician state
+    if (targetOrder?.technicianId) {
+      setTechnicians((prev) =>
+        prev.map((t) => {
+          if (t.id === targetOrder.technicianId) {
+            const newCount = Math.max(0, (t.assignedOrdersCount || 1) - 1);
+            return {
+              ...t,
+              assignedOrdersCount: newCount,
+              currentStatus: newCount === 0 && t.currentStatus === 'Assigned' ? 'Available' : t.currentStatus,
+              currentAssignedOrderId: t.currentAssignedOrderId === orderId ? undefined : t.currentAssignedOrderId
+            };
+          }
+          return t;
+        })
+      );
+    }
+
+    // 4. Clear any active selection
+    if (selectedOrderIdForDetail === orderId) {
+      setSelectedOrderIdForDetail(null);
+    }
+
+    // 5. Refresh orders list from backend/Firestore
+    await refreshOrders().catch(console.warn);
+
+    addToast('success', 'Order Deleted', `Order ${orderId} and associated records successfully removed.`);
   };
 
   const recordOrderPaymentTransaction = async (params: {
@@ -4077,6 +4143,8 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         updateOrderStatus,
         assignOrderTechnician,
         unassignOrderTechnician,
+        deleteOrder,
+        refreshOrders,
         recordOrderPayment,
         customers,
         customerActivities,

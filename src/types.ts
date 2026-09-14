@@ -296,6 +296,9 @@ export interface Order {
   paymentStatus: 'Pending' | 'Partially Paid' | 'Paid' | 'Refunded';
   paymentMethod: 'UPI' | 'Credit/Debit Card' | 'Net Banking' | 'Cash on Service' | 'Bank Transfer' | 'Cash' | 'Card' | 'Other Online';
   notes?: string;
+  isTest?: boolean;
+  isTrial?: boolean;
+  orderType?: 'Standard' | 'Test' | 'Trial' | string;
   history: {
     timestamp: string;
     action: string;
