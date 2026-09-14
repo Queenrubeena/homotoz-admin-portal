@@ -1695,21 +1695,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         targetTech || ({ id: technicianId, name: techName, phone: techPhone } as any)
       ).catch((err) => console.warn('Technician assignment notification dispatch deferred:', err));
     }
-
-    if (targetOrder) {
-      await logAuditEvent({
-        module: 'orders',
-        actionType: isReassignment ? 'TECHNICIAN_REASSIGNED' : 'TECHNICIAN_ASSIGNED',
-        targetId: orderId,
-        targetName: targetOrder.customerName,
-        description: isReassignment
-          ? `Reassigned order ${orderId} from technician ${previousTechName || previousTechId} to ${techName} (${technicianId}). Reason: ${reason || 'Operational reassignment'}`
-          : `Assigned technician ${techName} (${technicianId}) to order ${orderId}`,
-        beforeState: { technicianId: previousTechId, technicianName: previousTechName, orderStatus: targetOrder.status },
-        afterState: { technicianId, technicianName: techName, orderStatus: nextOrderStatus },
-        metadata: { orderId, previousTechId, previousTechName, newTechnicianId: technicianId, newTechnicianName: techName, reason }
-      }).catch((e) => console.warn('Audit log deferred:', e));
-    }
+    // Server-side firebase-admin creates the audit log record during apiAssignOrderTechnician mutation.
   };
 
   const unassignOrderTechnician = async (orderId: string, reason?: string) => {
@@ -1787,17 +1773,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     addToast('warning', 'Technician Unassigned', `Removed technician from Order ${orderId}.`);
 
     if (updatedPrevTech) await saveTechnicianToFirestore(updatedPrevTech).catch((e) => console.warn('Prev tech save deferred:', e));
-
-    await logAuditEvent({
-      module: 'orders',
-      actionType: 'TECHNICIAN_UNASSIGNED',
-      targetId: orderId,
-      targetName: targetOrder.customerName,
-      description: `Unassigned technician ${previousTechName || previousTechId} from order ${orderId}. Reason: ${reason || 'Manual unassignment'}`,
-      beforeState: { technicianId: previousTechId, technicianName: previousTechName },
-      afterState: { technicianId: null, technicianName: null, orderStatus: updatedOrder.status },
-      metadata: { orderId, previousTechId, previousTechName, reason }
-    }).catch((e) => console.warn('Audit log deferred:', e));
+    // Server-side firebase-admin creates the audit log record during apiAssignOrderTechnician unassignment mutation.
   };
 
   const recordOrderPaymentTransaction = async (params: {
@@ -1894,16 +1870,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         notes: params.notes,
         collectedBy: params.collectedBy
       });
-
-      await logAuditEvent({
-        module: 'payments',
-        actionType: 'PAYMENT_RECORDED',
-        targetId: paymentId,
-        targetName: targetOrder.customerName,
-        description: `Recorded payment of ₹${Number(params.amount || 0).toLocaleString('en-IN')} for order ${params.orderId} via ${params.paymentMode}${refNumber ? ` (Ref: ${refNumber})` : ''}`,
-        afterState: { paymentId, orderId: params.orderId, amount: params.amount, paymentMode: params.paymentMode, reference: refNumber, collectedBy: params.collectedBy },
-        metadata: { orderId: params.orderId, paymentId, amount: params.amount, paymentMode: params.paymentMode, refNumber, notes: params.notes }
-      });
+      // Server-side firebase-admin creates the audit log record during apiUpdateOrderPayment mutation.
     } catch (err: any) {
       console.error('Error saving payment transaction via API:', err);
       addToast('error', 'Payment API Error', err?.message || 'Failed to record payment on Cloud Run API');

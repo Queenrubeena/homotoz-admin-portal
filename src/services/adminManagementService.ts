@@ -339,51 +339,24 @@ export interface LogAuditParams {
 }
 
 export async function logAuditEvent(params: LogAuditParams): Promise<void> {
-  const logId = `AUDIT-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-  const now = new Date().toISOString();
-  const user = auth?.currentUser;
-
-  const auditData: AuditLog = {
-    id: logId,
-    timestamp: now,
-    actorUid: params.actorUid || user?.uid || 'SUPER_ADMIN',
-    actorEmail: params.actorEmail || user?.email || SUPER_ADMIN_EMAIL,
-    actorName: params.actorName || user?.displayName || 'Super Admin',
-    actorRole: (params.actorRole as AdminRole) || 'SUPER_ADMIN',
-    module: params.module as PermissionModule,
-    actionType: params.actionType,
-    targetId: params.targetId || '',
-    targetName: params.targetName || '',
-    description: params.description,
-    beforeState: params.beforeState,
-    afterState: params.afterState,
-    metadata: {
-      platform: 'Web Client',
-      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
-      ...(params.metadata || {})
-    }
-  };
-
+  // ZERO direct Firestore writes from frontend to audit_logs / auditLogs.
+  // Auditing is strictly executed server-side via firebase-admin.
+  // For client-invoked actions, dispatch directly to trusted backend audit endpoint.
   try {
-    const docRef = doc(db, ADMIN_COLLECTIONS.AUDIT_LOGS, logId);
-    await setDoc(docRef, sanitizeForFirestore(auditData));
-  } catch (err) {
-    console.warn('Direct Firestore audit log notice:', err);
-    try {
-      const token = user ? await user.getIdToken() : null;
-      if (token) {
-        await fetch('/api/admin/audit/log', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify(params)
-        });
-      }
-    } catch (apiErr) {
-      console.warn('Audit log fallback notice:', apiErr);
+    const user = auth?.currentUser;
+    const token = user ? await user.getIdToken() : null;
+    if (token) {
+      await fetch('/api/admin/audit/log', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify(params)
+      });
     }
+  } catch {
+    // Suppress dispatch failures silently; never perform any direct client fallback write
   }
 }
 
