@@ -425,7 +425,7 @@ interface AdminDataContextType {
 const AdminDataContext = createContext<AdminDataContextType | undefined>(undefined);
 
 export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const { firebaseUser, currentUser, adminProfile, isAuthReady, isLoading: isAuthLoading } = useAuth();
+  const { firebaseUser, currentUser, adminProfile, isAuthReady, isAuthLoading } = useAuth();
   const [activeSection, setActiveSection] = useState<string>('dashboard');
   const [searchQuery, setSearchQuery] = useState<string>('');
   
@@ -553,9 +553,17 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
     });
 
-    // 2. Gate private Firestore listeners: NEVER attach before Firebase Auth is fully restored and staff profile verified!
-    if (!isAuthReady || isAuthLoading || !firebaseUser || !adminProfile || adminProfile.status !== 'active') {
-      console.log(`[AdminDataContext] Private Firestore listeners deferred: isAuthReady=${isAuthReady}, isAuthLoading=${isAuthLoading}, staffUser=${firebaseUser?.email || 'none'}, adminActive=${adminProfile?.status === 'active'}`);
+    // 2. Gate private Firestore listeners: when auth becomes ready, immediately attach /orders listener
+    const authResolved = firebaseUser ? (firebaseUser.email || firebaseUser.uid) : 'none';
+    const isAuthFullyReady = isAuthReady && !isAuthLoading && !!firebaseUser;
+
+    if (!isAuthFullyReady) {
+      console.log(`[AdminDataContext Orders Diagnostics]
+auth resolved: ${authResolved}
+isAuthReady: ${isAuthReady}
+isAuthLoading: ${isAuthLoading}
+listener attached: false
+snapshot size: 0`);
       return () => {
         unsubProducts();
         unsubBrands();
@@ -564,11 +572,37 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       };
     }
 
-    console.log(`[AdminDataContext] Attaching private Firestore listeners: CONFIRMED staff email="${firebaseUser.email}", uid="${firebaseUser.uid}"`);
+    console.log(`[AdminDataContext Orders Diagnostics]
+auth resolved: ${authResolved}
+isAuthReady: ${isAuthReady}
+isAuthLoading: ${isAuthLoading}
+listener attached: true
+snapshot size: ${orders.length}`);
 
     const unsubOrders = subscribeToOrders(
       (realtimeOrders) => {
-        console.log(`[AdminDataContext] Realtime orders onSnapshot update received: count=${realtimeOrders?.length || 0}`);
+        const snapshotSize = realtimeOrders?.length || 0;
+        console.log(`[AdminDataContext Orders Diagnostics]
+auth resolved: ${authResolved}
+isAuthReady: ${isAuthReady}
+isAuthLoading: ${isAuthLoading}
+listener attached: true
+snapshot size: ${snapshotSize}`);
+
+        console.log('[AdminDataContext Orders Diagnostics JSON]', {
+          'auth resolved': authResolved,
+          'isAuthReady': isAuthReady,
+          'isAuthLoading': isAuthLoading,
+          'listener attached': true,
+          'snapshot size': snapshotSize
+        });
+
+        // verify HMTZ-ORD-1789814421183 appears
+        const targetOrder = realtimeOrders?.find(
+          (o) => o.id === 'HMTZ-ORD-1789814421183' || (o as any).orderId === 'HMTZ-ORD-1789814421183'
+        );
+        console.log(`[AdminDataContext] HMTZ-ORD-1789814421183 appears in realtime snapshot: ${!!targetOrder}`);
+
         if (realtimeOrders && realtimeOrders.length > 0) {
           setOrders(realtimeOrders);
         }
@@ -648,7 +682,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       unsubAMCVisits();
       unsubSettings();
     };
-  }, [isFirebaseConfigured, isAuthReady, isAuthLoading, firebaseUser?.uid, adminProfile?.status]);
+  }, [isFirebaseConfigured, isAuthReady, isAuthLoading, firebaseUser]);
 
   const getCategoryId = (category: ProductCategory | string): string => {
     switch (category) {

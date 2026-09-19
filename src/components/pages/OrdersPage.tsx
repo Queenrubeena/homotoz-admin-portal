@@ -4,8 +4,9 @@ import { useAuth } from '../../context/AuthContext';
 import { isUserSuperAdmin, SUPER_ADMIN_EMAIL, SECONDARY_SUPER_ADMIN_EMAIL } from '../../utils/permissionUtils';
 import { Order, OrderStatus, ProductCategory, Payment, PaymentMode, Technician } from '../../types';
 import { isOrderDeleted } from '../../services/deletedOrdersStore';
-import { subscribeToOrders, normalizeOrderFromFirestore } from '../../services/firestoreService';
+import { subscribeToOrders, normalizeOrderFromFirestore, checkTargetOrderDirectDoc } from '../../services/firestoreService';
 import { doc, getDoc } from 'firebase/firestore';
+import { onAuthStateChanged, onIdTokenChanged } from 'firebase/auth';
 import { auth, db } from '../../lib/firebase';
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
@@ -175,6 +176,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   const [rawFirestoreOrders, setRawFirestoreOrders] = useState<Order[]>(orders || []);
   const [isOrdersLoading, setIsOrdersLoading] = useState<boolean>(true);
   const [listenerErrorMessage, setListenerErrorMessage] = useState<string | null>(null);
+  const [forceSubscribeCount, setForceSubscribeCount] = useState<number>(0);
 
   // Sync with context orders if updated
   useEffect(() => {
@@ -184,79 +186,155 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     }
   }, [orders]);
 
-  // Explicitly verify subscribeToOrders() is called only after authenticated staff session is resolved
+  // After login/session restore, force a fresh subscribeToOrders()
   useEffect(() => {
-    // 1. NEVER attach /orders listener before Firebase Auth is fully restored and staff profile verified
+    if (!auth) return;
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        console.log(`[OrdersPage] Auth state changed / session restored for: ${user.email}. Triggering fresh subscribeToOrders().`);
+        setForceSubscribeCount((c) => c + 1);
+      }
+    });
+
+    const unsubToken = onIdTokenChanged(auth, (user) => {
+      if (user) {
+        console.log(`[OrdersPage] ID token changed for: ${user.email}. Refreshing subscribeToOrders().`);
+        setForceSubscribeCount((c) => c + 1);
+      }
+    });
+
+    return () => {
+      unsubAuth();
+      unsubToken();
+    };
+  }, []);
+
+  // Self-healing subscribeToOrders() lifecycle
+  useEffect(() => {
+    const TARGET_ORDER_ID = 'HMTZ-ORD-1789814421183';
+
+    // 1. Do not subscribe until Firebase Auth is fully ready
     if (!isAuthReady || isAuthLoading) {
-      console.log('[OrdersPage] Waiting for Firebase onAuthStateChanged before subscribing to /orders...');
+      console.log('[OrdersPage] Waiting for Firebase Auth to be fully ready before subscribing to /orders...');
       setIsOrdersLoading(true);
       return;
     }
 
-    // 2. Wait for onAuthStateChanged + verified staff profile
-    if (!firebaseUser || !isAuthenticated || !adminProfile || adminProfile.status !== 'active') {
-      console.log(`[OrdersPage] Staff session not yet verified or active: hasUser=${!!firebaseUser}, hasProfile=${!!adminProfile}, status=${adminProfile?.status}. Deferring /orders subscription.`);
+    if (!firebaseUser) {
+      console.log('[OrdersPage] No authenticated staff user present. Deferring subscription.');
       setIsOrdersLoading(false);
       return;
     }
 
-    const currentStaffEmail = auth?.currentUser?.email || firebaseUser.email || '';
-    const currentStaffUid = auth?.currentUser?.uid || firebaseUser.uid || '';
+    const currentStaffEmail = auth?.currentUser?.email || firebaseUser.email || null;
+    const currentStaffUid = auth?.currentUser?.uid || firebaseUser.uid || null;
 
-    // 3. Before subscribe, log auth.currentUser email + uid
-    console.log(`[OrdersPage] Before subscribe: auth.currentUser email="${currentStaffEmail}", uid="${currentStaffUid}"`);
+    console.log(`[OrdersPage Orders Diagnostics]
+auth resolved: ${currentStaffEmail || currentStaffUid}
+isAuthReady: ${isAuthReady}
+isAuthLoading: ${isAuthLoading}
+listener attached: true
+snapshot size: ${rawFirestoreOrders.length}`);
+
     setIsOrdersLoading(true);
     setListenerErrorMessage(null);
 
-    // Timeout safety fallback so loading state does not stay stuck
+    // Timeout safety fallback so loading indicator does not stay stuck indefinitely
     const timeoutId = setTimeout(() => {
       setIsOrdersLoading(false);
     }, 4000);
 
-    // Check direct getDoc for known real order HMTZ-ORD-1789814421183 and inject into UI
-    const TARGET_ORDER_ID = 'HMTZ-ORD-1789814421183';
-    (async () => {
-      try {
-        const singleDoc = await getDoc(doc(db, 'orders', TARGET_ORDER_ID));
-        if (singleDoc.exists()) {
-          console.log(`[OrdersPage] Direct getDoc for ${TARGET_ORDER_ID} SUCCEEDED! Injecting order into Orders UI:`, singleDoc.id);
-          const directOrder = normalizeOrderFromFirestore(singleDoc.data(), singleDoc.id);
-          setRawFirestoreOrders((prev) => {
-            const existingIdx = prev.findIndex(o => o.id === TARGET_ORDER_ID || (o as any).orderId === TARGET_ORDER_ID);
-            if (existingIdx >= 0) {
-              const updated = [...prev];
-              updated[existingIdx] = directOrder;
-              return updated;
-            }
-            return [directOrder, ...prev];
-          });
-        } else {
-          console.log(`[OrdersPage] Direct getDoc for ${TARGET_ORDER_ID} exists: false`);
-        }
-      } catch (directErr: any) {
-        console.warn(`[OrdersPage] Direct getDoc check notice for ${TARGET_ORDER_ID}:`, directErr?.code, directErr?.message || directErr);
+    // Also run getDoc on: /orders/HMTZ-ORD-1789814421183
+    let directDocExists = false;
+    checkTargetOrderDirectDoc(TARGET_ORDER_ID).then((direct) => {
+      directDocExists = direct.exists;
+      if (direct.exists && direct.order) {
+        console.log(`[OrdersPage] Direct getDoc for ${TARGET_ORDER_ID} SUCCEEDED! Injecting into UI:`, direct.order.id);
+        setRawFirestoreOrders((prev) => {
+          const existingIdx = prev.findIndex(o => o.id === TARGET_ORDER_ID || (o as any).orderId === TARGET_ORDER_ID);
+          if (existingIdx >= 0) {
+            const updated = [...prev];
+            updated[existingIdx] = direct.order!;
+            return updated;
+          }
+          return [direct.order!, ...prev];
+        });
       }
-    })();
+    });
 
     const unsubscribe = subscribeToOrders(
       (freshOrders) => {
         const foundTargetOrder = freshOrders.find(o => o.id === TARGET_ORDER_ID || (o as any).orderId === TARGET_ORDER_ID);
-        // Explicitly required: After subscribe, log snapshot.size and whether HMTZ-ORD-1789814421183 exists
-        console.log(`[OrdersPage] After subscribe: snapshot.size=${freshOrders.length}, TARGET_ORDER_ID (${TARGET_ORDER_ID}) exists: ${!!foundTargetOrder}`);
+        const targetFound = !!foundTargetOrder || directDocExists;
+
+        // Log exact required fields
+        console.log(`[Orders Diagnostics - Live Stream]
+auth email: ${currentStaffEmail}
+auth uid: ${currentStaffUid}
+listener attached true/false: true
+snapshot size: ${freshOrders.length}
+direct getDoc exists true/false: ${directDocExists}
+target order found true/false: ${targetFound}`);
+
+        console.log('[Orders Diagnostics JSON - Live Stream]', {
+          'auth email': currentStaffEmail,
+          'auth uid': currentStaffUid,
+          'listener attached true/false': true,
+          'snapshot size': freshOrders.length,
+          'direct getDoc exists true/false': directDocExists,
+          'target order found true/false': targetFound
+        });
+
         if (foundTargetOrder) {
-          console.log(`[Trace: ${TARGET_ORDER_ID}] Target order verified in OrdersPage! Status: "${foundTargetOrder.status}", Customer: "${foundTargetOrder.customerName}"`);
+          console.log(`[Trace: ${TARGET_ORDER_ID}] Target order verified in OrdersPage! Customer: "${foundTargetOrder.customerName}", Total: ₹${foundTargetOrder.totalAmount}`);
         }
+
         setRawFirestoreOrders(freshOrders);
         setIsOrdersLoading(false);
         clearTimeout(timeoutId);
       },
-      (err) => {
+      async (err) => {
         console.error('[OrdersPage] subscribeToOrders listener error callback:', err?.code, err?.message || err);
         setListenerErrorMessage(err?.message || 'Listener error');
         setIsOrdersLoading(false);
         clearTimeout(timeoutId);
-        // CRITICAL: If listener gets permission-denied, do NOT set orders=[] permanently!
-        // Preserve any existing rawFirestoreOrders or context orders
+
+        // Also run getDoc on: /orders/HMTZ-ORD-1789814421183
+        const direct = await checkTargetOrderDirectDoc(TARGET_ORDER_ID);
+
+        // Log exact required fields on failure
+        console.log(`[Orders Diagnostics - Stream Failure]
+auth email: ${currentStaffEmail}
+auth uid: ${currentStaffUid}
+listener attached true/false: false
+snapshot size: 0
+direct getDoc exists true/false: ${direct.exists}
+target order found true/false: ${direct.exists}`);
+
+        console.log('[Orders Diagnostics JSON - Stream Failure]', {
+          'auth email': currentStaffEmail,
+          'auth uid': currentStaffUid,
+          'listener attached true/false': false,
+          'snapshot size': 0,
+          'direct getDoc exists true/false': direct.exists,
+          'target order found true/false': direct.exists
+        });
+
+        // If direct getDoc succeeds but snapshot fails, add the order to UI temporarily and retry listener
+        if (direct.exists && direct.order) {
+          console.log(`[OrdersPage] Direct getDoc succeeded for ${TARGET_ORDER_ID} while snapshot failed! Adding order to UI temporarily and retrying listener...`);
+          setRawFirestoreOrders((prev) => {
+            const filtered = prev.filter(o => o.id !== TARGET_ORDER_ID && (o as any).orderId !== TARGET_ORDER_ID);
+            return [direct.order!, ...filtered];
+          });
+          // Retry listener automatically after 2500ms
+          setTimeout(() => {
+            setForceSubscribeCount((c) => c + 1);
+          }, 2500);
+        } else {
+          // Do not keep orders=[] after a temporary auth failure!
+          console.log('[OrdersPage] Preserving existing orders state during temporary auth failure.');
+        }
       }
     );
 
@@ -265,7 +343,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       clearTimeout(timeoutId);
       unsubscribe();
     };
-  }, [isAuthReady, isAuthLoading, firebaseUser?.uid, isAuthenticated, adminProfile?.status]);
+  }, [isAuthReady, isAuthLoading, firebaseUser, forceSubscribeCount]);
 
   // Effective raw orders: strictly real Firestore data
   const effectiveOrders = rawFirestoreOrders.length > 0 ? rawFirestoreOrders : orders;

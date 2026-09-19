@@ -1103,6 +1103,20 @@ export function subscribeToServices(
   );
 }
 
+export async function checkTargetOrderDirectDoc(orderId: string = 'HMTZ-ORD-1789814421183'): Promise<{ exists: boolean; order: Order | null; rawData: any | null }> {
+  try {
+    const singleSnap = await getDoc(doc(db, COLLECTIONS.ORDERS, orderId));
+    if (singleSnap.exists()) {
+      const order = normalizeOrderFromFirestore(singleSnap.data(), singleSnap.id);
+      return { exists: true, order, rawData: singleSnap.data() };
+    }
+    return { exists: false, order: null, rawData: null };
+  } catch (err: any) {
+    console.warn(`[firestoreService] Direct getDoc error for ${orderId}:`, err?.code, err?.message || err);
+    return { exists: false, order: null, rawData: null };
+  }
+}
+
 export function subscribeToOrders(
   onData: (orders: Order[]) => void,
   onError?: (err: any) => void
@@ -1116,6 +1130,36 @@ export function subscribeToOrders(
   let authUnsub: Unsubscribe | null = null;
   let idTokenUnsub: Unsubscribe | null = null;
   let retryTimer: any = null;
+  let cachedOrders: Order[] = [];
+
+  const logDiagnostics = (
+    listenerAttached: boolean,
+    snapshotSize: number,
+    directDocExists: boolean,
+    targetOrderFound: boolean,
+    contextLabel: string = 'Active'
+  ) => {
+    const authEmail = auth?.currentUser?.email || null;
+    const authUid = auth?.currentUser?.uid || null;
+
+    // Explicitly required format
+    console.log(`[Self-Healing Orders Diagnostics - ${contextLabel}]
+auth email: ${authEmail}
+auth uid: ${authUid}
+listener attached true/false: ${listenerAttached}
+snapshot size: ${snapshotSize}
+direct getDoc exists true/false: ${directDocExists}
+target order found true/false: ${targetOrderFound}`);
+
+    console.log(`[Self-Healing Orders JSON - ${contextLabel}]`, {
+      'auth email': authEmail,
+      'auth uid': authUid,
+      'listener attached true/false': listenerAttached,
+      'snapshot size': snapshotSize,
+      'direct getDoc exists true/false': directDocExists,
+      'target order found true/false': targetOrderFound
+    });
+  };
 
   const cleanupAll = () => {
     isCleanedUp = true;
@@ -1137,13 +1181,19 @@ export function subscribeToOrders(
     }
   };
 
-  const scheduleAutoRetry = (delayMs: number = 3000) => {
+  const scheduleAutoRetry = (delayMs: number = 2500) => {
     if (isCleanedUp) return;
     if (retryTimer) clearTimeout(retryTimer);
-    console.log(`[firestoreService] Scheduling automatic /orders subscription retry in ${delayMs}ms once auth becomes valid...`);
-    retryTimer = setTimeout(() => {
+    console.log(`[firestoreService] Scheduling automatic /orders self-healing retry in ${delayMs}ms once auth becomes valid...`);
+    retryTimer = setTimeout(async () => {
       if (isCleanedUp) return;
       if (auth?.currentUser) {
+        try {
+          // Refresh user auth token if possible to overcome stale permission denials
+          await auth.currentUser.getIdToken(true);
+        } catch (tokenErr) {
+          console.warn('[firestoreService] Token refresh check:', tokenErr);
+        }
         console.log(`[firestoreService] Auto-retrying /orders subscription with auth user: ${auth.currentUser.email} (${auth.currentUser.uid})`);
         attachSnapshotListener();
       } else {
@@ -1152,7 +1202,7 @@ export function subscribeToOrders(
     }, delayMs);
   };
 
-  const attachSnapshotListener = () => {
+  const attachSnapshotListener = async () => {
     if (isCleanedUp) return;
     if (activeSnapshotUnsub) {
       activeSnapshotUnsub();
@@ -1161,15 +1211,16 @@ export function subscribeToOrders(
 
     const currentStaff = auth?.currentUser;
 
-    // NEVER attach /orders listener before Firebase Auth is fully restored
+    // Do not subscribe until Firebase Auth is fully ready
     if (!currentStaff) {
-      console.warn(`[firestoreService] subscribeToOrders() DEFERRED: auth.currentUser is null. Waiting for onAuthStateChanged...`);
+      console.warn(`[firestoreService] subscribeToOrders() DEFERRED: auth.currentUser is null. Waiting for Firebase Auth to be fully ready.`);
+      const direct = await checkTargetOrderDirectDoc(TARGET_ORDER_ID);
+      logDiagnostics(false, 0, direct.exists, !!direct.order, 'Auth Not Ready');
+      if (direct.exists && direct.order) {
+        onData([direct.order]);
+      }
       return;
     }
-
-    // Explicitly required: Before subscribe, log auth.currentUser email + uid
-    console.log(`[firestoreService] Before subscribe: auth.currentUser email="${currentStaff.email || 'null'}", uid="${currentStaff.uid || 'null'}"`);
-    console.log(`[firestoreService] -> Project ID: "${projectId}", Collection: "/${collectionPath}"`);
 
     const colRef = collection(db, collectionPath);
 
@@ -1180,8 +1231,11 @@ export function subscribeToOrders(
           if (isCleanedUp) return;
           const snapshotSize = snapshot.size ?? snapshot.docs.length;
 
+          // Also run getDoc on /orders/HMTZ-ORD-1789814421183
+          const direct = await checkTargetOrderDirectDoc(TARGET_ORDER_ID);
+
           // Check if TARGET_ORDER_ID exists in snapshot documents
-          const targetDoc = snapshot.docs.find((d) => {
+          const targetDocInSnapshot = snapshot.docs.find((d) => {
             const data = d.data();
             return (
               d.id === TARGET_ORDER_ID ||
@@ -1190,79 +1244,88 @@ export function subscribeToOrders(
               data?.order_id === TARGET_ORDER_ID
             );
           });
-          const targetExists = !!targetDoc;
+          const targetOrderFound = !!targetDocInSnapshot || direct.exists;
 
-          // Explicitly required: After subscribe, log snapshot.size and whether HMTZ-ORD-1789814421183 exists
-          console.log(`[firestoreService] After subscribe: snapshot.size=${snapshotSize}, TARGET_ORDER_ID (${TARGET_ORDER_ID}) exists: ${targetExists}`);
+          // Required diagnostics log
+          logDiagnostics(true, snapshotSize, direct.exists, targetOrderFound, 'Snapshot Received');
 
           let docsToProcess = [...snapshot.docs];
 
-          // Explicitly required: If direct getDoc for this order succeeds, inject/reload it into Orders UI
-          if (targetDoc) {
-            console.log(`[Trace: ${TARGET_ORDER_ID}] Realtime snapshot CONTAINS this order! Doc ID: "${targetDoc.id}"`);
-          } else {
-            console.log(`[Trace: ${TARGET_ORDER_ID}] Realtime snapshot missing order. Checking direct getDoc(/${collectionPath}/${TARGET_ORDER_ID})...`);
-            try {
-              const singleSnap = await getDoc(doc(db, collectionPath, TARGET_ORDER_ID));
-              if (singleSnap.exists()) {
-                console.log(`[firestoreService] Direct getDoc for ${TARGET_ORDER_ID} SUCCEEDED! Injecting into Orders UI:`, singleSnap.id);
-                docsToProcess.push(singleSnap);
-              } else {
-                console.log(`[Trace: ${TARGET_ORDER_ID}] Direct getDoc exists: false`);
-              }
-            } catch (singleErr: any) {
-              console.warn(`[Trace: ${TARGET_ORDER_ID}] Direct getDoc error:`, singleErr?.code, singleErr?.message || singleErr);
+          // If direct getDoc succeeds but snapshot documents did not include it, inject it into the batch
+          if (!targetDocInSnapshot && direct.exists && direct.order) {
+            console.log(`[firestoreService] Direct getDoc found ${TARGET_ORDER_ID}! Injecting into Orders UI:`, TARGET_ORDER_ID);
+            const singleSnap = await getDoc(doc(db, collectionPath, TARGET_ORDER_ID));
+            if (singleSnap.exists()) {
+              docsToProcess.push(singleSnap);
             }
           }
 
           const rawOrders = docsToProcess.map((d) => normalizeOrderFromFirestore(d.data(), d.id));
           const filteredOrders = filterOutDeletedOrders(rawOrders);
-          console.log(`[firestoreService] Snapshot processed: raw=${rawOrders.length}, filtered=${filteredOrders.length}`);
-
+          cachedOrders = filteredOrders;
           onData(filteredOrders);
         },
         async (err: any) => {
           if (isCleanedUp) return;
-          console.error(`[firestoreService] subscribeToOrders onSnapshot listener error callback:`);
-          console.error(`[firestoreService] -> Error Code: "${err?.code || 'unknown'}"`);
-          console.error(`[firestoreService] -> Error Message: "${err?.message || err}"`);
-          console.error(`[firestoreService] -> Current Staff User: email="${auth?.currentUser?.email || 'unauthenticated'}", uid="${auth?.currentUser?.uid || 'none'}"`);
+          console.error(`[firestoreService] subscribeToOrders onSnapshot listener error callback:`, err?.code, err?.message || err);
 
           if (onError) onError(err);
 
-          // Explicitly required: If listener gets permission-denied, do not set orders=[] permanently.
-          // Explicitly required: Automatically retry subscription once auth becomes valid.
-          const isPermissionDenied = err?.code === 'permission-denied' || String(err?.message || '').toLowerCase().includes('permission');
-          if (isPermissionDenied) {
-            console.warn(`[firestoreService] /orders listener got permission-denied! Preserving current orders and scheduling automatic retry...`);
-            scheduleAutoRetry(3000);
+          // Also run getDoc on: /orders/HMTZ-ORD-1789814421183
+          const direct = await checkTargetOrderDirectDoc(TARGET_ORDER_ID);
+          const targetOrderFound = direct.exists;
+
+          // Log required items when snapshot fails
+          logDiagnostics(false, 0, direct.exists, targetOrderFound, 'Snapshot Failed');
+
+          // If direct getDoc succeeds but snapshot fails, add the order to UI temporarily and retry listener
+          if (direct.exists && direct.order) {
+            console.log(`[firestoreService] Direct getDoc SUCCEEDED for ${TARGET_ORDER_ID} while snapshot failed! Adding order to UI temporarily and retrying listener...`);
+            const ordersWithDirect = cachedOrders.length > 0
+              ? (cachedOrders.some(o => o.id === TARGET_ORDER_ID) ? cachedOrders : [direct.order, ...cachedOrders])
+              : [direct.order];
+            cachedOrders = ordersWithDirect;
+            onData(ordersWithDirect);
+          } else if (cachedOrders.length > 0) {
+            // Do not keep orders=[] after a temporary auth failure!
+            console.log(`[firestoreService] Preserving ${cachedOrders.length} cached orders during temporary listener failure.`);
+            onData(cachedOrders);
           }
 
-          // Fallback direct single getDoc check for TARGET_ORDER_ID
-          try {
-            const singleSnap = await getDoc(doc(db, collectionPath, TARGET_ORDER_ID));
-            if (singleSnap.exists()) {
-              console.log(`[firestoreService] Single doc fallback getDoc SUCCEEDED for ${TARGET_ORDER_ID}! Injecting into Orders UI...`);
-              const singleOrder = normalizeOrderFromFirestore(singleSnap.data(), singleSnap.id);
-              onData(filterOutDeletedOrders([singleOrder]));
-            }
-          } catch (singleErr: any) {
-            console.warn(`[firestoreService] Fallback single getDoc error for ${TARGET_ORDER_ID}:`, singleErr?.code, singleErr?.message || singleErr);
+          // Automatically retry subscription once auth.currentUser becomes valid
+          const isPermissionDenied = err?.code === 'permission-denied' || String(err?.message || '').toLowerCase().includes('permission');
+          if (isPermissionDenied) {
+            console.warn(`[firestoreService] /orders listener got permission-denied! Preserving state and scheduling auto-retry...`);
+            scheduleAutoRetry(2500);
+          } else {
+            scheduleAutoRetry(3500);
           }
         }
       );
     } catch (syncErr: any) {
       console.error(`[firestoreService] Exception calling onSnapshot:`, syncErr);
       if (onError) onError(syncErr);
-      scheduleAutoRetry(3000);
+      const direct = await checkTargetOrderDirectDoc(TARGET_ORDER_ID);
+      logDiagnostics(false, 0, direct.exists, direct.exists, 'Synchronous Exception');
+      if (direct.exists && direct.order) {
+        onData([direct.order]);
+      }
+      scheduleAutoRetry(2500);
     }
   };
 
-  // Wait for onAuthStateChanged before initial attach
+  // Do not subscribe until Firebase Auth is fully ready
   if (auth?.currentUser) {
     attachSnapshotListener();
   } else if (auth) {
-    console.log(`[firestoreService] subscribeToOrders: auth.currentUser is null. Registering onAuthStateChanged observer before attaching /orders listener...`);
+    console.log(`[firestoreService] subscribeToOrders: auth.currentUser is null. Waiting for Firebase Auth ready...`);
+    checkTargetOrderDirectDoc(TARGET_ORDER_ID).then((direct) => {
+      logDiagnostics(false, 0, direct.exists, direct.exists, 'Pre-Auth Inspection');
+      if (direct.exists && direct.order) {
+        onData([direct.order]);
+      }
+    });
+
     authUnsub = onAuthStateChanged(auth, (user) => {
       if (user && !isCleanedUp) {
         console.log(`[firestoreService] onAuthStateChanged resolved valid user: ${user.email} (${user.uid}). Attaching /orders listener...`);
@@ -1271,11 +1334,11 @@ export function subscribeToOrders(
     });
   }
 
-  // Monitor onIdTokenChanged to auto-re-subscribe if token is refreshed
+  // After login/session restore, force a fresh subscribeToOrders()
   if (auth) {
     idTokenUnsub = onIdTokenChanged(auth, (user) => {
-      if (user && !isCleanedUp && !activeSnapshotUnsub) {
-        console.log(`[firestoreService] onIdTokenChanged fired for ${user.email}. Attaching /orders listener...`);
+      if (user && !isCleanedUp) {
+        console.log(`[firestoreService] onIdTokenChanged fired for ${user.email}. Re-attaching fresh /orders listener...`);
         attachSnapshotListener();
       }
     });

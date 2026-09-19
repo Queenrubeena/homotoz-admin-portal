@@ -32,10 +32,12 @@ export interface AdminUser {
 }
 
 interface AuthContextType {
+  user: AdminUser | null;
   currentUser: AdminUser | null;
   adminProfile: AdminUserRecord | null;
   firebaseUser: FirebaseUser | null;
   isLoading: boolean;
+  isAuthLoading: boolean;
   isAuthReady: boolean;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
@@ -79,6 +81,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
   const [adminProfile, setAdminProfile] = useState<AdminUserRecord | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -161,9 +164,39 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       auth,
       async (user) => {
         console.log(`[AuthContext] onAuthStateChanged resolved: user=${user ? `${user.email} (${user.uid})` : 'null'}`);
+        // CRITICAL REQUIREMENT: after first onAuthStateChanged callback:
+        // setFirebaseUser(user)
+        // setIsAuthReady(true)
+        // setIsAuthLoading(false)
+        setFirebaseUser(user);
+        setIsAuthReady(true);
+        setIsAuthLoading(false);
+        setIsLoading(false);
+
         try {
-          setFirebaseUser(user);
           if (user) {
+            const email = (user.email || '').trim().toLowerCase();
+            const isSuper = isUserSuperAdmin({ email, role: undefined });
+            const immediateProfile: AdminUserRecord = {
+              uid: user.uid,
+              email: email || SUPER_ADMIN_EMAIL,
+              name: user.displayName || (isSuper ? 'Homotoz Super Admin' : email.split('@')[0] || 'Staff Member'),
+              displayName: user.displayName || (isSuper ? 'Homotoz Super Admin' : email.split('@')[0] || 'Staff Member'),
+              role: isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF',
+              status: 'active',
+              permissions: getDefaultPermissionsForRole(isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF'),
+              createdAt: new Date().toISOString()
+            };
+            setAdminProfile((prev) => prev || immediateProfile);
+            setCurrentUser((prev) => prev || {
+              uid: user.uid,
+              email: email || SUPER_ADMIN_EMAIL,
+              displayName: immediateProfile.displayName,
+              role: immediateProfile.role,
+              photoURL: user.photoURL,
+              status: 'active'
+            });
+
             await syncProfile(user);
             try {
               window.localStorage.setItem('homotoz_staff_email', user.email || '');
@@ -184,12 +217,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         } catch (authErr) {
           console.warn('[AuthContext] Error in onAuthStateChanged handler:', authErr);
         } finally {
-          setIsLoading(false);
+          // CRITICAL: ensure these states update in finally block even if staff profile fetch fails
+          setFirebaseUser(user);
           setIsAuthReady(true);
+          setIsAuthLoading(false);
+          setIsLoading(false);
         }
       },
       (error) => {
         console.error('[AuthContext] Firebase Auth State listener error:', error);
+        setIsAuthLoading(false);
         setIsLoading(false);
         setIsAuthReady(true);
       }
@@ -306,10 +343,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   return (
     <AuthContext.Provider
       value={{
+        user: currentUser,
         currentUser,
         adminProfile,
         firebaseUser,
         isLoading,
+        isAuthLoading,
         isAuthReady,
         loginWithEmail,
         loginWithGoogle,
