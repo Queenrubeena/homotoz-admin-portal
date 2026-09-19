@@ -425,7 +425,7 @@ interface AdminDataContextType {
 const AdminDataContext = createContext<AdminDataContextType | undefined>(undefined);
 
 export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const { firebaseUser, currentUser, isAuthReady, isLoading: isAuthLoading } = useAuth();
+  const { firebaseUser, currentUser, adminProfile, isAuthReady, isLoading: isAuthLoading } = useAuth();
   const [activeSection, setActiveSection] = useState<string>('dashboard');
   const [searchQuery, setSearchQuery] = useState<string>('');
   
@@ -553,14 +553,9 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
     });
 
-    // 2. Gate private Firestore listeners: Do NOT attach until authenticated staff user is resolved!
-    if (!isAuthReady || isAuthLoading || !firebaseUser) {
-      console.log(`[AdminDataContext] Private Firestore listeners deferred: isAuthReady=${isAuthReady}, isAuthLoading=${isAuthLoading}, staffUser=${firebaseUser?.email || 'none'}`);
-      setOrders([]);
-      setCustomers([]);
-      setPayments([]);
-      setExpenses([]);
-      setPurchases([]);
+    // 2. Gate private Firestore listeners: NEVER attach before Firebase Auth is fully restored and staff profile verified!
+    if (!isAuthReady || isAuthLoading || !firebaseUser || !adminProfile || adminProfile.status !== 'active') {
+      console.log(`[AdminDataContext] Private Firestore listeners deferred: isAuthReady=${isAuthReady}, isAuthLoading=${isAuthLoading}, staffUser=${firebaseUser?.email || 'none'}, adminActive=${adminProfile?.status === 'active'}`);
       return () => {
         unsubProducts();
         unsubBrands();
@@ -574,10 +569,13 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     const unsubOrders = subscribeToOrders(
       (realtimeOrders) => {
         console.log(`[AdminDataContext] Realtime orders onSnapshot update received: count=${realtimeOrders?.length || 0}`);
-        setOrders(realtimeOrders || []);
+        if (realtimeOrders && realtimeOrders.length > 0) {
+          setOrders(realtimeOrders);
+        }
       },
       (err) => {
         console.error('[AdminDataContext] Realtime orders onSnapshot error:', err?.message || err);
+        // CRITICAL: Do NOT set orders=[] on permission-denied or errors!
       }
     );
 
@@ -650,7 +648,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       unsubAMCVisits();
       unsubSettings();
     };
-  }, [isFirebaseConfigured, isAuthReady, isAuthLoading, firebaseUser?.uid]);
+  }, [isFirebaseConfigured, isAuthReady, isAuthLoading, firebaseUser?.uid, adminProfile?.status]);
 
   const getCategoryId = (category: ProductCategory | string): string => {
     switch (category) {

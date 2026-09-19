@@ -40,6 +40,11 @@ export function parseAnyDate(val: any): Date | null {
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (!trimmed) return null;
+    // Safely parse numeric epoch strings (e.g. "1789814421183")
+    if (/^\d{10,14}$/.test(trimmed)) {
+      const numDate = new Date(Number(trimmed));
+      if (!isNaN(numDate.getTime())) return numDate;
+    }
     const d = new Date(trimmed);
     if (!isNaN(d.getTime())) return d;
   }

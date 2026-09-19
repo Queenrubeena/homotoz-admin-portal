@@ -4,10 +4,12 @@ import { useAuth } from '../../context/AuthContext';
 import { isUserSuperAdmin, SUPER_ADMIN_EMAIL, SECONDARY_SUPER_ADMIN_EMAIL } from '../../utils/permissionUtils';
 import { Order, OrderStatus, ProductCategory, Payment, PaymentMode, Technician } from '../../types';
 import { isOrderDeleted } from '../../services/deletedOrdersStore';
-import { subscribeToOrders } from '../../services/firestoreService';
+import { subscribeToOrders, normalizeOrderFromFirestore } from '../../services/firestoreService';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db } from '../../lib/firebase';
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
-import { formatAnyDate, formatAnyDateTime } from '../../utils/dateUtils';
+import { formatAnyDate, formatAnyDateTime, parseAnyDate } from '../../utils/dateUtils';
 import {
   ShoppingBag,
   Plus,
@@ -184,23 +186,25 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
 
   // Explicitly verify subscribeToOrders() is called only after authenticated staff session is resolved
   useEffect(() => {
-    // 1. Wait for Firebase onAuthStateChanged before subscribing to /orders
+    // 1. NEVER attach /orders listener before Firebase Auth is fully restored and staff profile verified
     if (!isAuthReady || isAuthLoading) {
       console.log('[OrdersPage] Waiting for Firebase onAuthStateChanged before subscribing to /orders...');
       setIsOrdersLoading(true);
       return;
     }
 
-    // 2. Do not attach private Firestore listener until authenticated staff user is resolved
-    if (!firebaseUser || !isAuthenticated) {
-      console.log('[OrdersPage] Staff user is logged out or unauthenticated. Deferring /orders subscription.');
-      setRawFirestoreOrders([]);
+    // 2. Wait for onAuthStateChanged + verified staff profile
+    if (!firebaseUser || !isAuthenticated || !adminProfile || adminProfile.status !== 'active') {
+      console.log(`[OrdersPage] Staff session not yet verified or active: hasUser=${!!firebaseUser}, hasProfile=${!!adminProfile}, status=${adminProfile?.status}. Deferring /orders subscription.`);
       setIsOrdersLoading(false);
       return;
     }
 
-    // 3. Confirm auth.currentUser email + uid before subscription
-    console.log(`[OrdersPage] CONFIRMED authenticated staff session: email="${firebaseUser.email}", uid="${firebaseUser.uid}". Attaching /orders realtime listener...`);
+    const currentStaffEmail = auth?.currentUser?.email || firebaseUser.email || '';
+    const currentStaffUid = auth?.currentUser?.uid || firebaseUser.uid || '';
+
+    // 3. Before subscribe, log auth.currentUser email + uid
+    console.log(`[OrdersPage] Before subscribe: auth.currentUser email="${currentStaffEmail}", uid="${currentStaffUid}"`);
     setIsOrdersLoading(true);
     setListenerErrorMessage(null);
 
@@ -209,33 +213,59 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       setIsOrdersLoading(false);
     }, 4000);
 
+    // Check direct getDoc for known real order HMTZ-ORD-1789814421183 and inject into UI
+    const TARGET_ORDER_ID = 'HMTZ-ORD-1789814421183';
+    (async () => {
+      try {
+        const singleDoc = await getDoc(doc(db, 'orders', TARGET_ORDER_ID));
+        if (singleDoc.exists()) {
+          console.log(`[OrdersPage] Direct getDoc for ${TARGET_ORDER_ID} SUCCEEDED! Injecting order into Orders UI:`, singleDoc.id);
+          const directOrder = normalizeOrderFromFirestore(singleDoc.data(), singleDoc.id);
+          setRawFirestoreOrders((prev) => {
+            const existingIdx = prev.findIndex(o => o.id === TARGET_ORDER_ID || (o as any).orderId === TARGET_ORDER_ID);
+            if (existingIdx >= 0) {
+              const updated = [...prev];
+              updated[existingIdx] = directOrder;
+              return updated;
+            }
+            return [directOrder, ...prev];
+          });
+        } else {
+          console.log(`[OrdersPage] Direct getDoc for ${TARGET_ORDER_ID} exists: false`);
+        }
+      } catch (directErr: any) {
+        console.warn(`[OrdersPage] Direct getDoc check notice for ${TARGET_ORDER_ID}:`, directErr?.code, directErr?.message || directErr);
+      }
+    })();
+
     const unsubscribe = subscribeToOrders(
       (freshOrders) => {
-        console.log(`[OrdersPage] subscribeToOrders callback received: count=${freshOrders.length}`);
-        const foundKnownOrder = freshOrders.find(o => o.id === 'ORD-1789795003437');
-        if (foundKnownOrder) {
-          console.log(`[OrdersPage] CONFIRMED: Found known order ORD-1789795003437 in realtime snapshot! Status: "${foundKnownOrder.status}", Customer: "${foundKnownOrder.customerName}"`);
-        } else {
-          console.log(`[OrdersPage] Realtime snapshot contains ${freshOrders.length} orders. ORD-1789795003437 status: not yet loaded in batch.`);
+        const foundTargetOrder = freshOrders.find(o => o.id === TARGET_ORDER_ID || (o as any).orderId === TARGET_ORDER_ID);
+        // Explicitly required: After subscribe, log snapshot.size and whether HMTZ-ORD-1789814421183 exists
+        console.log(`[OrdersPage] After subscribe: snapshot.size=${freshOrders.length}, TARGET_ORDER_ID (${TARGET_ORDER_ID}) exists: ${!!foundTargetOrder}`);
+        if (foundTargetOrder) {
+          console.log(`[Trace: ${TARGET_ORDER_ID}] Target order verified in OrdersPage! Status: "${foundTargetOrder.status}", Customer: "${foundTargetOrder.customerName}"`);
         }
         setRawFirestoreOrders(freshOrders);
         setIsOrdersLoading(false);
         clearTimeout(timeoutId);
       },
       (err) => {
-        console.error('[OrdersPage] subscribeToOrders listener error callback:', err?.message || err);
+        console.error('[OrdersPage] subscribeToOrders listener error callback:', err?.code, err?.message || err);
         setListenerErrorMessage(err?.message || 'Listener error');
         setIsOrdersLoading(false);
         clearTimeout(timeoutId);
+        // CRITICAL: If listener gets permission-denied, do NOT set orders=[] permanently!
+        // Preserve any existing rawFirestoreOrders or context orders
       }
     );
 
     return () => {
-      console.log('[OrdersPage] Cleaning up subscribeToOrders listener for staff:', firebaseUser.email);
+      console.log('[OrdersPage] Cleaning up subscribeToOrders listener for staff:', currentStaffEmail);
       clearTimeout(timeoutId);
       unsubscribe();
     };
-  }, [isAuthReady, isAuthLoading, firebaseUser?.uid, isAuthenticated]);
+  }, [isAuthReady, isAuthLoading, firebaseUser?.uid, isAuthenticated, adminProfile?.status]);
 
   // Effective raw orders: strictly real Firestore data
   const effectiveOrders = rawFirestoreOrders.length > 0 ? rawFirestoreOrders : orders;
@@ -587,16 +617,110 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
 
     // Detailed audit logging of raw Firestore order count and filtered count
     console.log(`[OrdersPage] Raw Firestore order count: ${effectiveOrders.length}, filtered count: ${sorted.length}, Tab: "${selectedStatusTab}"`);
-    const targetInRaw = effectiveOrders.find((o) => o.id === 'ORD-1789795003437');
+    
+    const TARGET_ORDER_ID = 'HMTZ-ORD-1789814421183';
+    const targetInRaw = effectiveOrders.find((o) => o.id === TARGET_ORDER_ID || (o as any).orderId === TARGET_ORDER_ID);
+
     if (targetInRaw) {
-      const targetInFiltered = sorted.find((o) => o.id === 'ORD-1789795003437');
-      if (targetInFiltered) {
-        console.log(`[OrdersPage] ORD-1789795003437 IS RECEIVED and SHOWN on tab "${selectedStatusTab}" (status: "${targetInRaw.status}", createdAt: "${targetInRaw.createdAt}")`);
+      const isTest = isTestOrTrialOrder(targetInRaw);
+      const isDeleted = isOrderDeleted(targetInRaw.id);
+
+      // 1. Log confirm snapshot contains this order & raw fields
+      console.log(`[Trace: ${TARGET_ORDER_ID}] Realtime snapshot CONTAINS this order: true (effectiveOrders count: ${effectiveOrders.length})`);
+      console.log(`[Trace: ${TARGET_ORDER_ID}] Raw fields for this order:`, {
+        id: targetInRaw.id,
+        orderId: (targetInRaw as any).orderId,
+        customerName: targetInRaw.customerName,
+        customerPhone: targetInRaw.customerPhone,
+        customerEmail: targetInRaw.customerEmail,
+        category: targetInRaw.category,
+        serviceName: targetInRaw.serviceName,
+        totalAmount: targetInRaw.totalAmount,
+        status: targetInRaw.status,
+        paymentStatus: targetInRaw.paymentStatus,
+        technicianId: targetInRaw.technicianId,
+        technicianName: targetInRaw.technicianName,
+        createdAt: targetInRaw.createdAt,
+        bookingDate: targetInRaw.bookingDate,
+        isTest: targetInRaw.isTest,
+        orderType: targetInRaw.orderType
+      });
+
+      // 2. Log normalized status
+      console.log(`[Trace: ${TARGET_ORDER_ID}] Normalized status: "${targetInRaw.status}"`);
+
+      // 3. Log isTestOrTrialOrder result
+      console.log(`[Trace: ${TARGET_ORDER_ID}] isTestOrTrialOrder result: ${isTest}`);
+
+      // 4. Log All tab inclusion result
+      const matchCategory = selectedCategoryFilter === 'All' || targetInRaw.category === selectedCategoryFilter;
+      const matchTech = selectedTechFilter === 'All' || (selectedTechFilter === 'unassigned' ? !targetInRaw.technicianId : targetInRaw.technicianId === selectedTechFilter);
+      const matchPaymentStatus = selectedPaymentStatusFilter === 'All' || targetInRaw.paymentStatus === selectedPaymentStatusFilter;
+      const matchQuery =
+        !query ||
+        targetInRaw.id.toLowerCase().includes(query) ||
+        targetInRaw.customerName.toLowerCase().includes(query) ||
+        targetInRaw.customerPhone.toLowerCase().includes(query) ||
+        (targetInRaw.customerEmail && targetInRaw.customerEmail.toLowerCase().includes(query)) ||
+        (targetInRaw.technicianName && targetInRaw.technicianName.toLowerCase().includes(query)) ||
+        (targetInRaw.serviceAddress && targetInRaw.serviceAddress.toLowerCase().includes(query)) ||
+        (targetInRaw.itemSummary && targetInRaw.itemSummary.toLowerCase().includes(query));
+
+      const allTabIncluded = !isDeleted && matchCategory && matchTech && matchPaymentStatus && matchQuery;
+      console.log(`[Trace: ${TARGET_ORDER_ID}] All tab inclusion result: ${allTabIncluded} (isDeleted: ${isDeleted}, matchCategory: ${matchCategory}, matchTech: ${matchTech}, matchPayment: ${matchPaymentStatus}, matchQuery: ${matchQuery})`);
+
+      // 5. Log Active tab inclusion result
+      const activeStatusMatch = targetInRaw.status !== 'Completed' && targetInRaw.status !== 'Cancelled';
+      const activeTabIncluded = activeStatusMatch && !isDeleted && matchCategory && matchTech && matchPaymentStatus && matchQuery;
+      console.log(`[Trace: ${TARGET_ORDER_ID}] Active tab inclusion result: ${activeTabIncluded} (activeStatusMatch: ${activeStatusMatch}, status: "${targetInRaw.status}")`);
+
+      // 6. Log createdAt parsing result
+      const parsedCreatedAt = targetInRaw.createdAt ? parseAnyDate(targetInRaw.createdAt) : null;
+      const millisCreatedAt = parsedCreatedAt ? parsedCreatedAt.getTime() : null;
+      console.log(`[Trace: ${TARGET_ORDER_ID}] createdAt parsing result: raw="${targetInRaw.createdAt}", parsedISO="${parsedCreatedAt ? parsedCreatedAt.toISOString() : 'Invalid/Null'}", timestampMillis=${millisCreatedAt}`);
+
+      // 7. Log final filteredOrders contains order: true/false
+      const inFinalFiltered = sorted.some((o) => o.id === TARGET_ORDER_ID || (o as any).orderId === TARGET_ORDER_ID);
+      console.log(`[Trace: ${TARGET_ORDER_ID}] final filteredOrders contains order: ${inFinalFiltered} (currentTab: "${selectedStatusTab}")`);
+
+      // 8. If hidden, print exact exclusion reason
+      if (!inFinalFiltered) {
+        const reasons: string[] = [];
+        if (isDeleted) {
+          reasons.push(`Excluded by local deleted orders tombstone (isOrderDeleted("${targetInRaw.id}") === true)`);
+        }
+        if (selectedStatusTab === 'Active' && !activeStatusMatch) {
+          reasons.push(`Active tab requires status !== 'Completed' and !== 'Cancelled', but order status is "${targetInRaw.status}"`);
+        } else if (selectedStatusTab === 'Completed' && targetInRaw.status !== 'Completed') {
+          reasons.push(`Completed tab requires status === 'Completed', but order status is "${targetInRaw.status}"`);
+        } else if (selectedStatusTab === 'Cancelled' && targetInRaw.status !== 'Cancelled') {
+          reasons.push(`Cancelled tab requires status === 'Cancelled', but order status is "${targetInRaw.status}"`);
+        } else if ((selectedStatusTab === 'Test/Demo' || (selectedStatusTab as string) === 'Test/Trial') && !isTest) {
+          reasons.push(`Test/Demo tab requires isTestOrTrialOrder === true, but order is not flagged as test`);
+        }
+        if (!matchCategory) {
+          reasons.push(`Category filter is "${selectedCategoryFilter}", but order category is "${targetInRaw.category}"`);
+        }
+        if (!matchTech) {
+          reasons.push(`Technician filter is "${selectedTechFilter}", but order technicianId is "${targetInRaw.technicianId || 'unassigned'}"`);
+        }
+        if (!matchPaymentStatus) {
+          reasons.push(`Payment status filter is "${selectedPaymentStatusFilter}", but order paymentStatus is "${targetInRaw.paymentStatus}"`);
+        }
+        if (!matchQuery) {
+          reasons.push(`Search query "${query}" did not match order fields`);
+        }
+        console.warn(`[Trace: ${TARGET_ORDER_ID}] EXACT EXCLUSION REASON: ${reasons.join(' | ')}`);
       } else {
-        console.warn(`[OrdersPage] ORD-1789795003437 IS RECEIVED but HIDDEN on tab "${selectedStatusTab}". CategoryFilter: "${selectedCategoryFilter}", TechFilter: "${selectedTechFilter}", SearchQuery: "${query}"`);
+        console.log(`[Trace: ${TARGET_ORDER_ID}] Order is ACTIVE & VISIBLE in filteredOrders on tab "${selectedStatusTab}"!`);
       }
     } else {
-      console.log('[OrdersPage] ORD-1789795003437 NOT received in raw orders list.');
+      console.log(`[Trace: ${TARGET_ORDER_ID}] Realtime snapshot CONTAINS this order: false (effectiveOrders count: ${effectiveOrders.length})`);
+      console.log(`[Trace: ${TARGET_ORDER_ID}] final filteredOrders contains order: false`);
+      if (listenerErrorMessage) {
+        console.error(`[Trace: ${TARGET_ORDER_ID}] Listener error: "${listenerErrorMessage}"`);
+      }
+      console.warn(`[Trace: ${TARGET_ORDER_ID}] EXACT EXCLUSION REASON: Order "${TARGET_ORDER_ID}" was not returned in the Firestore realtime snapshot.`);
     }
 
     return sorted;
