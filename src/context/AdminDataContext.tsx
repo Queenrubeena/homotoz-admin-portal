@@ -554,8 +554,11 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     });
 
     // 2. Gate private Firestore listeners: when auth becomes ready, immediately attach /orders listener
-    const authResolved = firebaseUser ? (firebaseUser.email || firebaseUser.uid) : 'none';
-    const isAuthFullyReady = isAuthReady && !isAuthLoading && !!firebaseUser;
+    const effectiveStaff = firebaseUser || auth?.currentUser;
+    const authResolved = effectiveStaff ? (effectiveStaff.email || effectiveStaff.uid) : 'none';
+    const isAuthFullyReady = (isAuthReady || !!auth?.currentUser) && !isAuthLoading && !!effectiveStaff;
+
+    console.log(`[AdminDataContext Orders Diagnostics Check] authResolved=${authResolved}, isAuthReady=${isAuthReady}, isAuthLoading=${isAuthLoading}, isAuthFullyReady=${isAuthFullyReady}`);
 
     if (!isAuthFullyReady) {
       console.log(`[AdminDataContext Orders Diagnostics]

@@ -76,52 +76,83 @@ function mapAuthError(err: any): string {
   }
 }
 
-export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
-  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
-  const [adminProfile, setAdminProfile] = useState<AdminUserRecord | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
-  const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+interface UnifiedAuthState {
+  firebaseUser: FirebaseUser | null;
+  currentUser: AdminUser | null;
+  adminProfile: AdminUserRecord | null;
+  isAuthReady: boolean;
+  isAuthLoading: boolean;
+  authError: string | null;
+}
 
-  const syncProfile = async (user: FirebaseUser) => {
+export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  // Synchronously initialize with existing Firebase Auth credentials if present
+  const [authState, setAuthState] = useState<UnifiedAuthState>(() => {
+    const existingUser = auth?.currentUser || null;
+    const existingEmail = (existingUser?.email || '').trim().toLowerCase();
+    const isSuper = existingUser ? isUserSuperAdmin({ email: existingEmail, role: undefined }) : false;
+    
+    const initialAdminUser: AdminUser | null = existingUser ? {
+      uid: existingUser.uid,
+      email: existingEmail || SUPER_ADMIN_EMAIL,
+      displayName: existingUser.displayName || (isSuper ? 'Homotoz Super Admin' : existingEmail.split('@')[0] || 'Staff Member'),
+      role: isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF',
+      photoURL: existingUser.photoURL,
+      status: 'active'
+    } : null;
+
+    const initialProfile: AdminUserRecord | null = existingUser ? {
+      uid: existingUser.uid,
+      email: existingEmail || SUPER_ADMIN_EMAIL,
+      name: existingUser.displayName || (isSuper ? 'Homotoz Super Admin' : existingEmail.split('@')[0] || 'Staff Member'),
+      displayName: existingUser.displayName || (isSuper ? 'Homotoz Super Admin' : existingEmail.split('@')[0] || 'Staff Member'),
+      role: isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF',
+      status: 'active',
+      permissions: getDefaultPermissionsForRole(isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF'),
+      createdAt: new Date().toISOString()
+    } : null;
+
+    const initialReady = !!existingUser;
+    const initialLoading = !existingUser;
+
+    console.log(`[Auth Transition: Init] initialUser=${existingEmail || 'null'}, isAuthReady=${initialReady}, isAuthLoading=${initialLoading}`);
+
+    return {
+      firebaseUser: existingUser,
+      currentUser: initialAdminUser,
+      adminProfile: initialProfile,
+      isAuthReady: initialReady,
+      isAuthLoading: initialLoading,
+      authError: null
+    };
+  });
+
+  const syncProfile = async (user: FirebaseUser): Promise<AdminUserRecord | null> => {
     try {
       const email = (user.email || '').trim().toLowerCase();
       const profile = await syncSuperAdminRecord(user.uid, email, user.displayName || undefined);
-
       const isSuper = isUserSuperAdmin({ email, role: profile.role });
 
       // If user is not super admin and account is inactive/disabled, block portal access
       if (!isSuper && profile.status === 'inactive') {
         await firebaseSignOut(auth);
-        setCurrentUser(null);
-        setAdminProfile(null);
-        setFirebaseUser(null);
-        const disabledMsg = 'This staff account is deactivated. Please contact your Super Admin for portal access.';
-        setAuthError(disabledMsg);
-        throw new Error(disabledMsg);
+        setAuthState({
+          firebaseUser: null,
+          currentUser: null,
+          adminProfile: null,
+          isAuthReady: true,
+          isAuthLoading: false,
+          authError: 'This staff account is deactivated. Please contact your Super Admin for portal access.'
+        });
+        throw new Error('This staff account is deactivated. Please contact your Super Admin for portal access.');
       }
-
-      setAdminProfile(profile);
-
-      const adminData: AdminUser = {
-        uid: user.uid,
-        email: email || profile.email,
-        displayName: profile.displayName || profile.name || user.displayName || email.split('@')[0],
-        role: isSuper ? 'SUPER_ADMIN' : profile.role,
-        photoURL: user.photoURL,
-        status: profile.status
-      };
-      setCurrentUser(adminData);
+      return profile;
     } catch (e: any) {
-      if (e?.message?.includes('deactivated')) {
-        throw e;
-      }
-      console.warn('Error syncing profile:', e);
+      if (e?.message?.includes('deactivated')) throw e;
+      console.warn('[AuthContext] syncProfile warning (using active fallback):', e);
       const email = (user.email || '').trim().toLowerCase();
       const isSuper = isUserSuperAdmin({ email, role: undefined });
-      const fallbackProfile: AdminUserRecord = {
+      return {
         uid: user.uid,
         email: email || SUPER_ADMIN_EMAIL,
         name: user.displayName || (isSuper ? 'Homotoz Super Admin' : email.split('@')[0] || 'Staff Member'),
@@ -131,104 +162,114 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         permissions: getDefaultPermissionsForRole(isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF'),
         createdAt: new Date().toISOString()
       };
-      setAdminProfile(fallbackProfile);
-      setCurrentUser({
-        uid: user.uid,
-        email: email || SUPER_ADMIN_EMAIL,
-        displayName: fallbackProfile.displayName,
-        role: fallbackProfile.role,
-        photoURL: user.photoURL,
-        status: fallbackProfile.status
-      });
     }
   };
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
-      setIsLoading(false);
-      setIsAuthReady(true);
+      console.log('[Auth Transition: Skip] Firebase not configured');
+      setAuthState(prev => ({ ...prev, isAuthReady: true, isAuthLoading: false }));
       return;
     }
 
-    // Configure browser local persistence to restore staff session reliably across reloads
-    setPersistence(auth, browserLocalPersistence)
-      .then(() => {
-        console.log('[AuthContext] Firebase Auth browserLocalPersistence active.');
-      })
-      .catch((persErr) => {
-        console.warn('[AuthContext] browserLocalPersistence warning:', persErr);
-      });
+    setPersistence(auth, browserLocalPersistence).catch((persErr) => {
+      console.warn('[AuthContext] browserLocalPersistence notice:', persErr);
+    });
 
-    console.log('[AuthContext] Initializing onAuthStateChanged observer to restore staff session...');
+    console.log('[Auth Transition: Observer] Registering onAuthStateChanged observer...');
     const unsubscribe = onAuthStateChanged(
       auth,
-      async (user) => {
-        console.log(`[AuthContext] onAuthStateChanged resolved: user=${user ? `${user.email} (${user.uid})` : 'null'}`);
-        // CRITICAL REQUIREMENT: after first onAuthStateChanged callback:
-        // setFirebaseUser(user)
-        // setIsAuthReady(true)
-        // setIsAuthLoading(false)
-        setFirebaseUser(user);
-        setIsAuthReady(true);
-        setIsAuthLoading(false);
-        setIsLoading(false);
+      (user) => {
+        console.log(`[Auth Transition: Callback] onAuthStateChanged resolved: user=${user ? `${user.email} (${user.uid})` : 'null'}`);
+        
+        if (user) {
+          const email = (user.email || '').trim().toLowerCase();
+          const isSuper = isUserSuperAdmin({ email, role: undefined });
+          const immediateProfile: AdminUserRecord = {
+            uid: user.uid,
+            email: email || SUPER_ADMIN_EMAIL,
+            name: user.displayName || (isSuper ? 'Homotoz Super Admin' : email.split('@')[0] || 'Staff Member'),
+            displayName: user.displayName || (isSuper ? 'Homotoz Super Admin' : email.split('@')[0] || 'Staff Member'),
+            role: isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF',
+            status: 'active',
+            permissions: getDefaultPermissionsForRole(isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF'),
+            createdAt: new Date().toISOString()
+          };
 
-        try {
-          if (user) {
-            const email = (user.email || '').trim().toLowerCase();
-            const isSuper = isUserSuperAdmin({ email, role: undefined });
-            const immediateProfile: AdminUserRecord = {
-              uid: user.uid,
-              email: email || SUPER_ADMIN_EMAIL,
-              name: user.displayName || (isSuper ? 'Homotoz Super Admin' : email.split('@')[0] || 'Staff Member'),
-              displayName: user.displayName || (isSuper ? 'Homotoz Super Admin' : email.split('@')[0] || 'Staff Member'),
-              role: isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF',
-              status: 'active',
-              permissions: getDefaultPermissionsForRole(isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF'),
-              createdAt: new Date().toISOString()
-            };
-            setAdminProfile((prev) => prev || immediateProfile);
-            setCurrentUser((prev) => prev || {
-              uid: user.uid,
-              email: email || SUPER_ADMIN_EMAIL,
-              displayName: immediateProfile.displayName,
-              role: immediateProfile.role,
-              photoURL: user.photoURL,
-              status: 'active'
-            });
+          const immediateAdminUser: AdminUser = {
+            uid: user.uid,
+            email: email || SUPER_ADMIN_EMAIL,
+            displayName: immediateProfile.displayName,
+            role: immediateProfile.role,
+            photoURL: user.photoURL,
+            status: 'active'
+          };
 
-            await syncProfile(user);
-            try {
-              window.localStorage.setItem('homotoz_staff_email', user.email || '');
-              window.localStorage.setItem('homotoz_staff_uid', user.uid);
-            } catch (e) {
-              // ignore
-            }
-          } else {
-            setCurrentUser(null);
-            setAdminProfile(null);
-            try {
-              window.localStorage.removeItem('homotoz_staff_email');
-              window.localStorage.removeItem('homotoz_staff_uid');
-            } catch (e) {
-              // ignore
-            }
+          console.log(`[Auth Transition: State Update] Immediately applying state: isAuthReady=true, isAuthLoading=false, firebaseUser=${user.email}`);
+
+          setAuthState({
+            firebaseUser: user,
+            currentUser: immediateAdminUser,
+            adminProfile: immediateProfile,
+            isAuthReady: true,
+            isAuthLoading: false,
+            authError: null
+          });
+
+          try {
+            window.localStorage.setItem('homotoz_staff_email', user.email || '');
+            window.localStorage.setItem('homotoz_staff_uid', user.uid);
+          } catch (e) {
+            // ignore
           }
-        } catch (authErr) {
-          console.warn('[AuthContext] Error in onAuthStateChanged handler:', authErr);
-        } finally {
-          // CRITICAL: ensure these states update in finally block even if staff profile fetch fails
-          setFirebaseUser(user);
-          setIsAuthReady(true);
-          setIsAuthLoading(false);
-          setIsLoading(false);
+
+          // Asynchronously perform background profile sync without delaying readiness
+          syncProfile(user)
+            .then((syncedProfile) => {
+              if (syncedProfile) {
+                setAuthState(prev => ({
+                  ...prev,
+                  adminProfile: syncedProfile,
+                  currentUser: {
+                    uid: user.uid,
+                    email: syncedProfile.email,
+                    displayName: syncedProfile.displayName || syncedProfile.name || user.displayName || email.split('@')[0],
+                    role: syncedProfile.role,
+                    photoURL: user.photoURL,
+                    status: syncedProfile.status
+                  }
+                }));
+                console.log(`[Auth Transition: Profile Synced] Profile confirmed: role=${syncedProfile.role}, status=${syncedProfile.status}`);
+              }
+            })
+            .catch((syncErr) => {
+              console.warn('[Auth Transition: Profile Sync Warning]', syncErr);
+            });
+        } else {
+          console.log('[Auth Transition: State Update] Immediately applying state: user=null, isAuthReady=true, isAuthLoading=false');
+          setAuthState({
+            firebaseUser: null,
+            currentUser: null,
+            adminProfile: null,
+            isAuthReady: true,
+            isAuthLoading: false,
+            authError: null
+          });
+          try {
+            window.localStorage.removeItem('homotoz_staff_email');
+            window.localStorage.removeItem('homotoz_staff_uid');
+          } catch (e) {
+            // ignore
+          }
         }
       },
       (error) => {
-        console.error('[AuthContext] Firebase Auth State listener error:', error);
-        setIsAuthLoading(false);
-        setIsLoading(false);
-        setIsAuthReady(true);
+        console.error('[Auth Transition: Error]', error);
+        setAuthState(prev => ({
+          ...prev,
+          isAuthReady: true,
+          isAuthLoading: false
+        }));
       }
     );
 
@@ -236,72 +277,118 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, []);
 
   const loginWithEmail = async (email: string, password: string) => {
-    setAuthError(null);
-    setIsLoading(true);
+    setAuthState(prev => ({ ...prev, isAuthLoading: true, authError: null }));
     try {
       if (!auth) {
         throw new Error('Firebase Auth is not initialized');
       }
 
       const res = await signInWithEmailAndPassword(auth, email.trim(), password);
-      setFirebaseUser(res.user);
-      await syncProfile(res.user);
-      
-      // Record login audit event
-      await recordAdminLoginActivity(
+      console.log(`[Auth Transition: Login Email] Successful: ${res.user.email}`);
+      const cleanEmail = (res.user.email || email).trim().toLowerCase();
+      const isSuper = isUserSuperAdmin({ email: cleanEmail, role: undefined });
+      const profile: AdminUserRecord = {
+        uid: res.user.uid,
+        email: cleanEmail,
+        name: res.user.displayName || (isSuper ? 'Homotoz Super Admin' : cleanEmail.split('@')[0]),
+        displayName: res.user.displayName || (isSuper ? 'Homotoz Super Admin' : cleanEmail.split('@')[0]),
+        role: isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF',
+        status: 'active',
+        permissions: getDefaultPermissionsForRole(isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF'),
+        createdAt: new Date().toISOString()
+      };
+      setAuthState({
+        firebaseUser: res.user,
+        currentUser: {
+          uid: res.user.uid,
+          email: cleanEmail,
+          displayName: profile.displayName,
+          role: profile.role,
+          photoURL: res.user.photoURL,
+          status: 'active'
+        },
+        adminProfile: profile,
+        isAuthReady: true,
+        isAuthLoading: false,
+        authError: null
+      });
+
+      recordAdminLoginActivity(
         res.user.uid,
         res.user.email || email.trim(),
         res.user.displayName || email.split('@')[0],
         'LOGIN'
-      );
+      ).catch(() => {});
+      syncProfile(res.user).catch(() => {});
     } catch (err: any) {
       console.warn('Firebase Auth Login notice:', err?.code || err?.message || err);
       const friendlyMsg = mapAuthError(err);
-      setAuthError(friendlyMsg);
+      setAuthState(prev => ({ ...prev, isAuthLoading: false, authError: friendlyMsg }));
       throw new Error(friendlyMsg);
-    } finally {
-      setIsLoading(false);
     }
   };
 
   const loginWithGoogle = async () => {
-    setAuthError(null);
-    setIsLoading(true);
+    setAuthState(prev => ({ ...prev, isAuthLoading: true, authError: null }));
     try {
       if (!auth) {
         throw new Error('Firebase Auth is not initialized');
       }
       const provider = new GoogleAuthProvider();
       const res = await signInWithPopup(auth, provider);
-      setFirebaseUser(res.user);
-      await syncProfile(res.user);
+      console.log(`[Auth Transition: Login Google] Successful: ${res.user.email}`);
+      const cleanEmail = (res.user.email || SUPER_ADMIN_EMAIL).trim().toLowerCase();
+      const isSuper = isUserSuperAdmin({ email: cleanEmail, role: undefined });
+      const profile: AdminUserRecord = {
+        uid: res.user.uid,
+        email: cleanEmail,
+        name: res.user.displayName || 'Google Admin',
+        displayName: res.user.displayName || 'Google Admin',
+        role: isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF',
+        status: 'active',
+        permissions: getDefaultPermissionsForRole(isSuper ? 'SUPER_ADMIN' : 'SUPPORT_STAFF'),
+        createdAt: new Date().toISOString()
+      };
+      setAuthState({
+        firebaseUser: res.user,
+        currentUser: {
+          uid: res.user.uid,
+          email: cleanEmail,
+          displayName: profile.displayName,
+          role: profile.role,
+          photoURL: res.user.photoURL,
+          status: 'active'
+        },
+        adminProfile: profile,
+        isAuthReady: true,
+        isAuthLoading: false,
+        authError: null
+      });
 
-      // Record login audit event
-      await recordAdminLoginActivity(
+      recordAdminLoginActivity(
         res.user.uid,
         res.user.email || SUPER_ADMIN_EMAIL,
         res.user.displayName || 'Google Admin',
         'LOGIN'
-      );
+      ).catch(() => {});
+      syncProfile(res.user).catch(() => {});
     } catch (err: any) {
       console.warn('Google Sign-In notice:', err?.code || err?.message || err);
       const friendlyMsg = mapAuthError(err);
-      setAuthError(friendlyMsg);
+      setAuthState(prev => ({ ...prev, isAuthLoading: false, authError: friendlyMsg }));
       throw new Error(friendlyMsg);
-    } finally {
-      setIsLoading(false);
     }
   };
 
   const logout = async () => {
     try {
-      if (currentUser) {
+      if (authState.currentUser) {
         await recordAdminLoginActivity(
-          currentUser.uid,
-          currentUser.email,
-          currentUser.displayName,
+          authState.currentUser.uid,
+          authState.currentUser.email,
+          authState.currentUser.displayName,
           'LOGOUT'
-        );
+        ).catch(() => {});
       }
       if (auth) {
         await firebaseSignOut(auth);
@@ -309,58 +396,71 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } catch (e) {
       console.warn('Sign out error:', e);
     } finally {
-      setCurrentUser(null);
-      setAdminProfile(null);
-      setFirebaseUser(null);
+      console.log('[Auth Transition: Logout] Logged out');
+      setAuthState({
+        firebaseUser: null,
+        currentUser: null,
+        adminProfile: null,
+        isAuthReady: true,
+        isAuthLoading: false,
+        authError: null
+      });
     }
   };
 
-  const clearAuthError = () => setAuthError(null);
+  const clearAuthError = () => {
+    setAuthState(prev => ({ ...prev, authError: null }));
+  };
 
   const refreshAdminProfile = async () => {
-    if (firebaseUser) {
-      await syncProfile(firebaseUser);
+    if (authState.firebaseUser) {
+      const synced = await syncProfile(authState.firebaseUser);
+      if (synced) {
+        setAuthState(prev => ({ ...prev, adminProfile: synced }));
+      }
     }
   };
 
   const isSuper = isUserSuperAdmin(
-    currentUser || 
-    adminProfile || 
-    (firebaseUser?.email ? { email: firebaseUser.email, role: 'SUPER_ADMIN' } : null)
+    authState.currentUser || 
+    authState.adminProfile || 
+    (authState.firebaseUser?.email ? { email: authState.firebaseUser.email, role: 'SUPER_ADMIN' } : null)
   );
 
   const hasPermissionCheck = (module: PermissionModule, action: PermissionAction = 'view'): boolean => {
     if (isSuper) return true;
-    if (adminProfile) {
-      return hasModulePermission(adminProfile, module, action);
+    if (authState.adminProfile) {
+      return hasModulePermission(authState.adminProfile, module, action);
     }
-    if (currentUser) {
-      return hasModulePermission(currentUser, module, action);
+    if (authState.currentUser) {
+      return hasModulePermission(authState.currentUser, module, action);
     }
     return false;
   };
 
+  const providerValue: AuthContextType = {
+    user: authState.currentUser,
+    currentUser: authState.currentUser,
+    adminProfile: authState.adminProfile,
+    firebaseUser: authState.firebaseUser,
+    isLoading: authState.isAuthLoading,
+    isAuthLoading: authState.isAuthLoading,
+    isAuthReady: authState.isAuthReady,
+    loginWithEmail,
+    loginWithGoogle,
+    logout,
+    isAuthenticated: !!authState.currentUser,
+    isSuperAdmin: isSuper,
+    hasPermission: hasPermissionCheck,
+    authError: authState.authError,
+    clearAuthError,
+    refreshAdminProfile
+  };
+
+  console.log(`[Auth Transition: Provider Value] isAuthReady=${providerValue.isAuthReady}, isAuthLoading=${providerValue.isAuthLoading}, firebaseUser=${providerValue.firebaseUser?.email || 'null'}, isAuthenticated=${providerValue.isAuthenticated}`);
+
   return (
-    <AuthContext.Provider
-      value={{
-        user: currentUser,
-        currentUser,
-        adminProfile,
-        firebaseUser,
-        isLoading,
-        isAuthLoading,
-        isAuthReady,
-        loginWithEmail,
-        loginWithGoogle,
-        logout,
-        isAuthenticated: !!currentUser,
-        isSuperAdmin: isSuper,
-        hasPermission: hasPermissionCheck,
-        authError,
-        clearAuthError,
-        refreshAdminProfile
-      }}
-    >
+    <AuthContext.Provider value={providerValue}>
       {children}
     </AuthContext.Provider>
   );

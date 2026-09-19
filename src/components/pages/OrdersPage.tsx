@@ -214,20 +214,25 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     const TARGET_ORDER_ID = 'HMTZ-ORD-1789814421183';
 
     // 1. Do not subscribe until Firebase Auth is fully ready
-    if (!isAuthReady || isAuthLoading) {
-      console.log('[OrdersPage] Waiting for Firebase Auth to be fully ready before subscribing to /orders...');
-      setIsOrdersLoading(true);
+    const effectiveStaff = firebaseUser || auth?.currentUser;
+    const isAuthFullyReady = (isAuthReady || !!auth?.currentUser) && !isAuthLoading && !!effectiveStaff;
+
+    if (!isAuthFullyReady) {
+      console.log('[OrdersPage] Waiting for Firebase Auth to be fully ready before subscribing to /orders...', {
+        isAuthReady,
+        isAuthLoading,
+        hasEffectiveStaff: !!effectiveStaff
+      });
+      if (isAuthLoading) {
+        setIsOrdersLoading(true);
+      } else {
+        setIsOrdersLoading(false);
+      }
       return;
     }
 
-    if (!firebaseUser) {
-      console.log('[OrdersPage] No authenticated staff user present. Deferring subscription.');
-      setIsOrdersLoading(false);
-      return;
-    }
-
-    const currentStaffEmail = auth?.currentUser?.email || firebaseUser.email || null;
-    const currentStaffUid = auth?.currentUser?.uid || firebaseUser.uid || null;
+    const currentStaffEmail = effectiveStaff.email || null;
+    const currentStaffUid = effectiveStaff.uid || null;
 
     console.log(`[OrdersPage Orders Diagnostics]
 auth resolved: ${currentStaffEmail || currentStaffUid}
