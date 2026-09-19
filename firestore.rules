@@ -102,6 +102,10 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    match /deleted_orders/{orderId} {
+      allow read, write: if true;
+    }
+
     // -------------------------------------------------------------
     // 5. Customers Directory
     // Read: Staff with 'customers.view' OR customer reading their own profile
@@ -378,53 +382,6 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------
-    // 14. AMC Plans (Annual Maintenance Contract Master Catalog)
-    // -------------------------------------------------------------
-    match /amc_plans/{planId} {
-      allow read: if true;
-      allow create: if hasStaffPermission('amc', 'create') || hasStaffPermission('services', 'create') || isSuperAdmin();
-      allow update: if hasStaffPermission('amc', 'edit') || hasStaffPermission('services', 'edit') || isSuperAdmin();
-      allow delete: if hasStaffPermission('amc', 'delete') || hasStaffPermission('services', 'delete') || isSuperAdmin();
-    }
-
-    // -------------------------------------------------------------
-    // 15. AMC Subscriptions (Customer Contracts & Quotas)
-    // -------------------------------------------------------------
-    match /amc_subscriptions/{subId} {
-      allow read: if hasStaffPermission('amc', 'view') || 
-                  hasStaffPermission('orders', 'view') || 
-                  hasStaffPermission('customers', 'view') || 
-                  (isAuthenticated() && (resource == null || resource.data.customerId == request.auth.uid));
-      allow create: if hasStaffPermission('amc', 'create') || 
-                    hasStaffPermission('orders', 'create') || 
-                    (isAuthenticated() && request.resource.data.customerId == request.auth.uid);
-      allow update: if hasStaffPermission('amc', 'edit') || 
-                    hasStaffPermission('orders', 'edit') || 
-                    (isAuthenticated() && resource.data.customerId == request.auth.uid);
-      allow delete: if hasStaffPermission('amc', 'delete') || isSuperAdmin();
-    }
-
-    // -------------------------------------------------------------
-    // 16. AMC Visits (Routine & Breakdown Service Execution Logs)
-    // -------------------------------------------------------------
-    match /amc_visits/{visitId} {
-      allow read: if hasStaffPermission('amc', 'view') || 
-                  hasStaffPermission('services', 'view') || 
-                  (isAuthenticated() && (
-                    resource == null || 
-                    resource.data.customerId == request.auth.uid || 
-                    resource.data.technicianId == request.auth.uid
-                  ));
-      allow create: if hasStaffPermission('amc', 'create') || 
-                    hasStaffPermission('services', 'create') || 
-                    isSuperAdmin();
-      allow update: if hasStaffPermission('amc', 'edit') || 
-                    hasStaffPermission('services', 'edit') || 
-                    (isAuthenticated() && resource.data.technicianId == request.auth.uid) || 
-                    isSuperAdmin();
-      allow delete: if hasStaffPermission('amc', 'delete') || isSuperAdmin();
-    }
-
     // Default deny for all other undefined collections
     match /{document=**} {
       allow read, write: if false;

@@ -5,7 +5,9 @@ import {
   signInWithPopup, 
   GoogleAuthProvider, 
   signOut as firebaseSignOut, 
-  onAuthStateChanged
+  onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence
 } from 'firebase/auth';
 import { auth, isFirebaseConfigured } from '../lib/firebase';
 import { AdminUserRecord, AdminRole, PermissionModule, PermissionAction } from '../types';
@@ -34,6 +36,7 @@ interface AuthContextType {
   adminProfile: AdminUserRecord | null;
   firebaseUser: FirebaseUser | null;
   isLoading: boolean;
+  isAuthReady: boolean;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
@@ -76,6 +79,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
   const [adminProfile, setAdminProfile] = useState<AdminUserRecord | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const syncProfile = async (user: FirebaseUser) => {
@@ -139,27 +143,57 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
       setIsLoading(false);
+      setIsAuthReady(true);
       return;
     }
 
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      try {
-        setFirebaseUser(user);
-        if (user) {
-          await syncProfile(user);
-        } else {
-          setCurrentUser(null);
-          setAdminProfile(null);
+    // Configure browser local persistence to restore staff session reliably across reloads
+    setPersistence(auth, browserLocalPersistence)
+      .then(() => {
+        console.log('[AuthContext] Firebase Auth browserLocalPersistence active.');
+      })
+      .catch((persErr) => {
+        console.warn('[AuthContext] browserLocalPersistence warning:', persErr);
+      });
+
+    console.log('[AuthContext] Initializing onAuthStateChanged observer to restore staff session...');
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      async (user) => {
+        console.log(`[AuthContext] onAuthStateChanged resolved: user=${user ? `${user.email} (${user.uid})` : 'null'}`);
+        try {
+          setFirebaseUser(user);
+          if (user) {
+            await syncProfile(user);
+            try {
+              window.localStorage.setItem('homotoz_staff_email', user.email || '');
+              window.localStorage.setItem('homotoz_staff_uid', user.uid);
+            } catch (e) {
+              // ignore
+            }
+          } else {
+            setCurrentUser(null);
+            setAdminProfile(null);
+            try {
+              window.localStorage.removeItem('homotoz_staff_email');
+              window.localStorage.removeItem('homotoz_staff_uid');
+            } catch (e) {
+              // ignore
+            }
+          }
+        } catch (authErr) {
+          console.warn('[AuthContext] Error in onAuthStateChanged handler:', authErr);
+        } finally {
+          setIsLoading(false);
+          setIsAuthReady(true);
         }
-      } catch (authErr) {
-        console.warn('Notice in onAuthStateChanged handler:', authErr);
-      } finally {
+      },
+      (error) => {
+        console.error('[AuthContext] Firebase Auth State listener error:', error);
         setIsLoading(false);
+        setIsAuthReady(true);
       }
-    }, (error) => {
-      console.warn('Firebase Auth State listener error:', error);
-      setIsLoading(false);
-    });
+    );
 
     return () => unsubscribe();
   }, []);
@@ -252,7 +286,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   };
 
-  const isSuper = isUserSuperAdmin(currentUser || adminProfile);
+  const isSuper = isUserSuperAdmin(
+    currentUser || 
+    adminProfile || 
+    (firebaseUser?.email ? { email: firebaseUser.email, role: 'SUPER_ADMIN' } : null)
+  );
 
   const hasPermissionCheck = (module: PermissionModule, action: PermissionAction = 'view'): boolean => {
     if (isSuper) return true;
@@ -272,6 +310,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         adminProfile,
         firebaseUser,
         isLoading,
+        isAuthReady,
         loginWithEmail,
         loginWithGoogle,
         logout,

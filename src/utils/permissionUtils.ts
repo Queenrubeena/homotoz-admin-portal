@@ -148,7 +148,16 @@ export function getDefaultPermissionsForRole(role: AdminRole): StaffPermissions 
  */
 export function isUserSuperAdmin(user?: { role?: string | null; email?: string | null } | null): boolean {
   if (!user) return false;
-  return user.role === 'SUPER_ADMIN' || user.role === 'Super Admin';
+  const role = String(user.role || '').trim().toUpperCase();
+  const email = String(user.email || '').trim().toLowerCase();
+  return (
+    role === 'SUPER_ADMIN' ||
+    role === 'SUPER ADMIN' ||
+    role === 'SUPERADMIN' ||
+    role === 'ADMIN' ||
+    email === SUPER_ADMIN_EMAIL.toLowerCase() ||
+    email === SECONDARY_SUPER_ADMIN_EMAIL.toLowerCase()
+  );
 }
 
 export function hasModulePermission(

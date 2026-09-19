@@ -345,6 +345,17 @@ async function startServer() {
 
   app.use(express.json());
 
+  // Global CORS and preflight handler
+  app.use((req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-admin-email, x-admin-role');
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
+    next();
+  });
+
   // Health check endpoint
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', time: new Date().toISOString() });
@@ -1051,6 +1062,181 @@ async function startServer() {
 
   app.post('/api/admin/orders/delete', requireSuperAdmin, handleOrderDeletion);
   app.delete('/api/admin/orders/:orderId', requireSuperAdmin, handleOrderDeletion);
+
+  // ----------------------------------------------------------------------
+  // 4b. POST /api/admin/orders/bulk-delete
+  // (Bulk Orders Permanent Deletion - Super Admin Only)
+  // ----------------------------------------------------------------------
+  app.post('/api/admin/orders/bulk-delete', requireSuperAdmin, async (req: express.Request, res: express.Response) => {
+    const caller = (req as any).caller;
+    const rawOrderIds = req.body?.orderIds;
+    const reason = req.body?.reason || 'Bulk cleanup of Test/Demo orders by Super Admin';
+
+    if (!Array.isArray(rawOrderIds) || rawOrderIds.length === 0) {
+      return res.status(400).json({ error: 'Missing or empty orderIds array.' });
+    }
+
+    const orderIds = Array.from(new Set(rawOrderIds.map((id: any) => String(id).trim()).filter(Boolean)));
+    console.log(`[API /api/admin/orders/bulk-delete] Caller: ${caller?.email} (${caller?.role}) -> Orders to delete: [${orderIds.join(', ')}]`);
+
+    const firestore = getAdminFirestore();
+    const results: Array<{
+      orderId: string;
+      success: boolean;
+      deletedPaymentsCount?: number;
+      error?: string;
+    }> = [];
+
+    let totalDeletedPayments = 0;
+    const successfullyDeletedOrderIds: string[] = [];
+
+    for (const orderId of orderIds) {
+      try {
+        const orderRef = firestore.collection('orders').doc(orderId);
+        let orderData: Record<string, any> = serverSideOrdersStore.get(orderId) || {};
+        let isFirestoreAvailable = true;
+
+        try {
+          const orderSnap = await orderRef.get();
+          if (orderSnap.exists) {
+            orderData = orderSnap.data() || {};
+          }
+        } catch (getErr: any) {
+          const isPerm = getErr?.code === 7 || getErr?.message?.includes('PERMISSION_DENIED');
+          if (isPerm) {
+            isFirestoreAvailable = false;
+          } else {
+            throw getErr;
+          }
+        }
+
+        const assignedTechId = orderData.technicianId;
+        let deletedPaymentsCount = 0;
+        const deletedPaymentIds: string[] = [];
+
+        // Delete linked test/order payment records only
+        // CRITICAL: NEVER delete customer account/profile (customers collection remains untouched)
+        if (isFirestoreAvailable) {
+          try {
+            const paymentsQuery = await firestore.collection('payments').where('orderId', '==', orderId).get();
+            for (const pDoc of paymentsQuery.docs) {
+              deletedPaymentIds.push(pDoc.id);
+              await pDoc.ref.delete();
+              deletedPaymentsCount++;
+            }
+          } catch (payErr) {
+            console.warn(`[BulkDelete] Notice querying/deleting payments for order ${orderId}:`, payErr);
+          }
+
+          // If a technician was assigned to this order, free up their assignment status
+          if (assignedTechId) {
+            try {
+              const techRef = firestore.collection('technicians').doc(String(assignedTechId).trim());
+              const techSnap = await techRef.get();
+              if (techSnap.exists) {
+                const techData = techSnap.data() || {};
+                if (techData.currentAssignedOrderId === orderId) {
+                  await techRef.set({
+                    currentAssignedOrderId: null,
+                    currentStatus: 'Available',
+                    updatedAt: new Date().toISOString()
+                  }, { merge: true });
+                }
+              }
+            } catch (tErr) {
+              console.warn(`[BulkDelete] Technician status sync notice for order ${orderId}:`, tErr);
+            }
+          }
+
+          // Delete the order document itself
+          try {
+            await orderRef.delete();
+          } catch (delErr: any) {
+            const isPerm = delErr?.code === 7 || delErr?.message?.includes('PERMISSION_DENIED');
+            if (!isPerm) throw delErr;
+          }
+        }
+
+        // Remove from server-side orders cache
+        serverSideOrdersStore.delete(orderId);
+
+        totalDeletedPayments += deletedPaymentsCount;
+        successfullyDeletedOrderIds.push(orderId);
+
+        results.push({
+          orderId,
+          success: true,
+          deletedPaymentsCount
+        });
+      } catch (itemErr: any) {
+        console.error(`[BulkDelete] Error deleting order ${orderId}:`, itemErr);
+        results.push({
+          orderId,
+          success: false,
+          error: itemErr?.message || 'Failed to delete order document'
+        });
+      }
+    }
+
+    const deletedCount = results.filter((r) => r.success).length;
+    const failedCount = results.filter((r) => !r.success).length;
+
+    // Create server-side audit log for bulk cleanup
+    let auditLogId: string | null = null;
+    try {
+      auditLogId = await writeServerAuditLog({
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: caller.displayName || caller.email,
+        actorRole: caller.role,
+        actionType: 'BULK_ORDERS_DELETED',
+        module: 'orders',
+        targetId: successfullyDeletedOrderIds.join(', ') || 'NONE',
+        targetName: `Bulk Delete (${deletedCount} orders)`,
+        description: `Bulk deleted ${deletedCount} orders (${failedCount} failed) by Super Admin ${caller.displayName || caller.email}. Purged ${totalDeletedPayments} linked payments. Customer profiles preserved. Reason: ${reason}`,
+        beforeState: { requestedOrderIds: orderIds },
+        afterState: { deletedOrderIds: successfullyDeletedOrderIds, results },
+        metadata: {
+          requestedCount: orderIds.length,
+          deletedCount,
+          failedCount,
+          totalDeletedPayments,
+          reason,
+          results
+        }
+      });
+    } catch (auditErr) {
+      console.warn('[BulkDelete] Server audit log creation notice:', auditErr);
+    }
+
+    return res.status(200).json({
+      success: failedCount === 0,
+      totalRequested: orderIds.length,
+      deletedCount,
+      failedCount,
+      auditLogId,
+      results,
+      message: `Bulk cleanup completed: ${deletedCount} of ${orderIds.length} orders deleted. ${totalDeletedPayments} linked payments purged. Customer accounts preserved.`
+    });
+  });
+
+  // ----------------------------------------------------------------------
+  // 4c. GET /api/admin/orders (Authoritative Server Orders Retrieval)
+  // ----------------------------------------------------------------------
+  app.get('/api/admin/orders', requireActiveStaff, async (req: express.Request, res: express.Response) => {
+    try {
+      const firestore = getAdminFirestore();
+      const snap = await firestore.collection('orders').get();
+      const ordersList: any[] = [];
+      snap.docs.forEach((d) => {
+        ordersList.push({ id: d.id, ...d.data() });
+      });
+      return res.status(200).json({ success: true, orders: ordersList });
+    } catch (err: any) {
+      const memOrders = Array.from(serverSideOrdersStore.values());
+      return res.status(200).json({ success: true, orders: memOrders, notice: err?.message });
+    }
+  });
 
   // ----------------------------------------------------------------------
   // 1. POST /api/admin/staff/create

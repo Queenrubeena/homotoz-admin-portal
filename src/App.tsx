@@ -25,10 +25,11 @@ import { AMCPage } from './components/pages/AMCPage';
 import { AndroidCustomerAppSimulator } from './components/mobile/AndroidCustomerAppSimulator';
 import { AccessDeniedGuard } from './components/common/AccessDeniedGuard';
 import { mapNavigationSectionToModule } from './utils/permissionUtils';
+import { Shield, Loader2 } from 'lucide-react';
 
 const AdminPortalContent: React.FC = () => {
   const { activeSection, setActiveSection } = useAdminData();
-  const { isSuperAdmin, hasPermission } = useAuth();
+  const { isSuperAdmin, hasPermission, isAuthReady, isLoading: isAuthLoading } = useAuth();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   // Quick Action Modal states triggered from Header buttons
@@ -42,6 +43,22 @@ const AdminPortalContent: React.FC = () => {
   const handleOpenNewOrder = () => {
     setIsHeaderNewOrderOpen(true);
   };
+
+  // Wait for Firebase onAuthStateChanged before rendering admin portal or attaching subscriptions
+  if (!isAuthReady || isAuthLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen bg-slate-900 text-white p-6">
+        <div className="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-500/30 mb-4 animate-pulse">
+          <Shield className="w-8 h-8 text-white" />
+        </div>
+        <h2 className="text-xl font-bold tracking-tight text-white">HOMOTOZ Staff & Admin Portal</h2>
+        <p className="text-xs text-slate-400 mt-2 flex items-center gap-2">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
+          Restoring authenticated staff session...
+        </p>
+      </div>
+    );
+  }
 
   const renderActiveSection = () => {
     const requiredModule = mapNavigationSectionToModule(activeSection);

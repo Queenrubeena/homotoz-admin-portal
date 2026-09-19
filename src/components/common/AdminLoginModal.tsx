@@ -61,6 +61,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setEmail('admin@homotoz.com');
   };
 
+  const fillRashidAdmin = () => {
+    setEmail('rashidkhan732001@gmail.com');
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200">
       <div className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
@@ -93,13 +97,23 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                 <label className="block text-xs font-semibold text-slate-700">
                   Staff / Admin Email
                 </label>
-                <button
-                  type="button"
-                  onClick={fillSuperAdmin}
-                  className="text-[11px] text-blue-600 hover:text-blue-700 font-medium cursor-pointer"
-                >
-                  Fill Super Admin
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={fillSuperAdmin}
+                    className="text-[11px] text-blue-600 hover:text-blue-700 font-medium cursor-pointer"
+                  >
+                    admin@
+                  </button>
+                  <span className="text-slate-300">|</span>
+                  <button
+                    type="button"
+                    onClick={fillRashidAdmin}
+                    className="text-[11px] text-blue-600 hover:text-blue-700 font-medium cursor-pointer"
+                  >
+                    rashidkhan@
+                  </button>
+                </div>
               </div>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />

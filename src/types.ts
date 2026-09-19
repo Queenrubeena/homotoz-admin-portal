@@ -299,6 +299,8 @@ export interface Order {
   isTest?: boolean;
   isTrial?: boolean;
   orderType?: 'Standard' | 'Test' | 'Trial' | string;
+  createdAt?: string;
+  updatedAt?: string;
   history: {
     timestamp: string;
     action: string;

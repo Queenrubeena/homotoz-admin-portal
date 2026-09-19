@@ -118,8 +118,18 @@ import {
   apiAssignOrderTechnician,
   apiUpdateOrderStatus,
   apiUpdateOrderPayment,
-  apiDeleteOrder
+  apiDeleteOrder,
+  apiBulkDeleteOrders,
+  apiFetchOrders,
+  BulkDeleteOrdersApiResponse
 } from '../services/adminOrderApiService';
+import {
+  recordOrderAsDeleted,
+  recordBulkOrdersAsDeleted,
+  filterOutDeletedOrders,
+  syncRemoteDeletedOrders
+} from '../services/deletedOrdersStore';
+import { useAuth } from './AuthContext';
 import {
   triggerOrderPlacedNotification,
   triggerTechnicianAssignedNotification,
@@ -262,6 +272,7 @@ interface AdminDataContextType {
   assignOrderTechnician: (orderId: string, technicianId: string, technicianName?: string, reason?: string) => Promise<void>;
   unassignOrderTechnician: (orderId: string, reason?: string) => Promise<void>;
   deleteOrder: (orderId: string, reason?: string) => Promise<void>;
+  bulkDeleteOrders: (orderIds: string[], reason?: string) => Promise<BulkDeleteOrdersApiResponse>;
   refreshOrders: () => Promise<void>;
   recordOrderPayment: (orderId: string, amount: number, method: Order['paymentMethod']) => Promise<void>;
 
@@ -414,6 +425,7 @@ interface AdminDataContextType {
 const AdminDataContext = createContext<AdminDataContextType | undefined>(undefined);
 
 export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const { firebaseUser, currentUser, isAuthReady, isLoading: isAuthLoading } = useAuth();
   const [activeSection, setActiveSection] = useState<string>('dashboard');
   const [searchQuery, setSearchQuery] = useState<string>('');
   
@@ -516,13 +528,13 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
   useEffect(() => {
     if (!isFirebaseConfigured) return;
 
-    // Seed initial plans, catalog, technicians and orders if collections are empty
+    // Seed initial plans, catalog, and technicians if collections are empty (never seed mock orders)
     seedInitialAMCPlansIfEmpty().catch(console.warn);
     seedInitialProductsIfEmpty().catch(console.warn);
     seedInitialTechniciansIfEmpty().catch(console.warn);
-    seedInitialOrdersIfEmpty().catch(console.warn);
+    syncRemoteDeletedOrders().catch(console.warn);
 
-    // Subscribe to realtime streams directly from Firestore
+    // 1. Public catalog streams directly from Firestore
     const unsubProducts = subscribeToProducts((realtimeProducts) => {
       setProducts(realtimeProducts || []);
     });
@@ -535,9 +547,39 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       setServices(realtimeServices || []);
     });
 
-    const unsubOrders = subscribeToOrders((realtimeOrders) => {
-      setOrders(realtimeOrders || []);
+    const unsubAMCPlans = subscribeToAMCPlans((realtimePlans) => {
+      if (realtimePlans && realtimePlans.length > 0) {
+        setAmcPlans(realtimePlans);
+      }
     });
+
+    // 2. Gate private Firestore listeners: Do NOT attach until authenticated staff user is resolved!
+    if (!isAuthReady || isAuthLoading || !firebaseUser) {
+      console.log(`[AdminDataContext] Private Firestore listeners deferred: isAuthReady=${isAuthReady}, isAuthLoading=${isAuthLoading}, staffUser=${firebaseUser?.email || 'none'}`);
+      setOrders([]);
+      setCustomers([]);
+      setPayments([]);
+      setExpenses([]);
+      setPurchases([]);
+      return () => {
+        unsubProducts();
+        unsubBrands();
+        unsubServices();
+        unsubAMCPlans();
+      };
+    }
+
+    console.log(`[AdminDataContext] Attaching private Firestore listeners: CONFIRMED staff email="${firebaseUser.email}", uid="${firebaseUser.uid}"`);
+
+    const unsubOrders = subscribeToOrders(
+      (realtimeOrders) => {
+        console.log(`[AdminDataContext] Realtime orders onSnapshot update received: count=${realtimeOrders?.length || 0}`);
+        setOrders(realtimeOrders || []);
+      },
+      (err) => {
+        console.error('[AdminDataContext] Realtime orders onSnapshot error:', err?.message || err);
+      }
+    );
 
     const unsubCustomers = subscribeToCustomers((realtimeCustomers) => {
       setCustomers(realtimeCustomers || []);
@@ -575,12 +617,6 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       setStockTransactions(realtimeTx || []);
     });
 
-    const unsubAMCPlans = subscribeToAMCPlans((realtimePlans) => {
-      if (realtimePlans && realtimePlans.length > 0) {
-        setAmcPlans(realtimePlans);
-      }
-    });
-
     const unsubAMCSubscriptions = subscribeToAMCSubscriptions((realtimeSubs) => {
       setAmcSubscriptions(realtimeSubs || []);
     });
@@ -614,7 +650,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       unsubAMCVisits();
       unsubSettings();
     };
-  }, []);
+  }, [isFirebaseConfigured, isAuthReady, isAuthLoading, firebaseUser?.uid]);
 
   const getCategoryId = (category: ProductCategory | string): string => {
     switch (category) {
@@ -1781,9 +1817,18 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const refreshOrders = useCallback(async () => {
     try {
-      const freshOrders = await fetchOrdersFromFirestore();
+      console.log('[AdminDataContext] refreshOrders: fetching live orders from Firestore (project: homotoz)...');
+      let freshOrders = await fetchOrdersFromFirestore();
+      if (!freshOrders || freshOrders.length === 0) {
+        const serverOrders = await apiFetchOrders();
+        if (serverOrders && serverOrders.length > 0) {
+          freshOrders = serverOrders;
+        }
+      }
       if (freshOrders) {
-        setOrders(freshOrders);
+        const filtered = filterOutDeletedOrders(freshOrders);
+        console.log(`[AdminDataContext] refreshOrders complete. Setting orders: ${filtered.length}`);
+        setOrders(filtered);
       }
     } catch (err) {
       console.warn('Notice refreshing orders:', err);
@@ -1809,11 +1854,14 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       throw apiErr;
     }
 
-    // 2. Remove order and linked payments from local state
-    setOrders((prev) => prev.filter((o) => o.id !== orderId));
+    // 2. Persistently record in deleted order tombstone store (clears localStorage & prevents mock re-seeding)
+    recordOrderAsDeleted(orderId);
+
+    // 3. Remove order and linked payments from local state immediately across all tabs
+    setOrders((prev) => filterOutDeletedOrders(prev.filter((o) => o.id !== orderId)));
     setPayments((prev) => prev.filter((p) => p.orderId !== orderId));
 
-    // 3. If a technician was assigned to this order, free up local technician state
+    // 4. If a technician was assigned to this order, free up local technician state
     if (targetOrder?.technicianId) {
       setTechnicians((prev) =>
         prev.map((t) => {
@@ -1831,15 +1879,81 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       );
     }
 
-    // 4. Clear any active selection
+    // 5. Clear any active selection / detail view
     if (selectedOrderIdForDetail === orderId) {
       setSelectedOrderIdForDetail(null);
     }
 
-    // 5. Refresh orders list from backend/Firestore
+    // 6. Refresh orders list from backend/Firestore
     await refreshOrders().catch(console.warn);
 
-    addToast('success', 'Order Deleted', `Order ${orderId} and associated records successfully removed.`);
+    // 7. Show success toast with deleted orderId
+    addToast('success', 'Order Deleted', `Order ${orderId} successfully deleted.`);
+  };
+
+  const bulkDeleteOrders = async (orderIds: string[], reason?: string): Promise<BulkDeleteOrdersApiResponse> => {
+    if (!orderIds || orderIds.length === 0) {
+      throw new Error('No order IDs provided for bulk deletion.');
+    }
+
+    console.log(`[AdminDataContext] bulkDeleteOrders calling Cloud Run API for ${orderIds.length} orders:`, orderIds);
+
+    let res: BulkDeleteOrdersApiResponse;
+    try {
+      res = await apiBulkDeleteOrders({ orderIds, reason });
+      console.log(`[AdminDataContext] bulkDeleteOrders API response:`, res);
+    } catch (apiErr: any) {
+      console.error(`[AdminDataContext] bulkDeleteOrders API call failed:`, apiErr);
+      const errorMsg = apiErr?.message || `Failed to bulk delete orders via backend API (${apiErr?.status || 'error'})`;
+      addToast('error', 'Bulk Deletion Failed', errorMsg);
+      throw apiErr;
+    }
+
+    const successfulIds = new Set(res.results.filter((r) => r.success).map((r) => r.orderId));
+
+    if (successfulIds.size > 0) {
+      // 1. Record all deleted IDs in persistent tombstone store
+      recordBulkOrdersAsDeleted(Array.from(successfulIds));
+
+      // 2. Remove successfully deleted orders and payments from local state immediately
+      setOrders((prev) => filterOutDeletedOrders(prev.filter((o) => !successfulIds.has(o.id))));
+      setPayments((prev) => prev.filter((p) => !successfulIds.has(p.orderId)));
+
+      // 3. Free up assigned technicians
+      setTechnicians((prev) =>
+        prev.map((t) => {
+          if (t.currentAssignedOrderId && successfulIds.has(t.currentAssignedOrderId)) {
+            return {
+              ...t,
+              currentAssignedOrderId: undefined,
+              currentStatus: 'Available'
+            };
+          }
+          return t;
+        })
+      );
+
+      // 4. Clear active selection if in deleted set
+      if (selectedOrderIdForDetail && successfulIds.has(selectedOrderIdForDetail)) {
+        setSelectedOrderIdForDetail(null);
+      }
+
+      // 5. Refresh orders list from backend/Firestore
+      await refreshOrders().catch(console.warn);
+    }
+
+    if (res.deletedCount > 0) {
+      const deletedIdsList = Array.from(successfulIds).join(', ');
+      addToast(
+        res.failedCount === 0 ? 'success' : 'warning',
+        'Bulk Cleanup Completed',
+        `Successfully deleted ${res.deletedCount} orders: ${deletedIdsList}`
+      );
+    } else {
+      addToast('error', 'Bulk Cleanup Failed', 'None of the selected orders could be deleted.');
+    }
+
+    return res;
   };
 
   const recordOrderPaymentTransaction = async (params: {
@@ -4144,6 +4258,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         assignOrderTechnician,
         unassignOrderTechnician,
         deleteOrder,
+        bulkDeleteOrders,
         refreshOrders,
         recordOrderPayment,
         customers,

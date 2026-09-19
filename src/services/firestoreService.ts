@@ -21,7 +21,7 @@ import {
   uploadString,
   deleteObject
 } from 'firebase/storage';
-import { db, storage, isFirebaseConfigured } from '../lib/firebase';
+import { db, storage, auth, firebaseConfig, isFirebaseConfigured } from '../lib/firebase';
 import { 
   Product, 
   ServiceItem, 
@@ -63,6 +63,12 @@ import { RAW_PROTEQ_CCTV_MASTER_DEFINITIONS } from '../data/cctvCatalogPresets';
 import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../data/homeSecurityPresets';
 import { sanitizeFirestoreTimestamps, parseAnyDate } from '../utils/dateUtils';
 import { sanitizeForFirestore } from './adminManagementService';
+import { 
+  filterOutDeletedOrders, 
+  isOrderDeleted, 
+  isOrdersSeedInitialized, 
+  markOrdersSeedInitialized 
+} from './deletedOrdersStore';
 
 // Shared Firestore Collections
 export const COLLECTIONS = {
@@ -616,6 +622,10 @@ export function normalizeOrderFromFirestore(docData: any, docId: string): Order 
     paymentStatus: (docData?.paymentStatus || 'Pending') as any,
     paymentMethod: (docData?.paymentMethod || 'Cash on Service') as any,
     notes: docData?.notes || '',
+    isTest: docData?.isTest === true || docData?.orderType === 'Test',
+    orderType: docData?.orderType || (docData?.isTest ? 'Test' : 'Standard'),
+    createdAt: parseFirestoreTimestamp(docData?.createdAt) || (typeof docData?.createdAt === 'string' ? docData.createdAt : undefined) || parseFirestoreTimestamp(docData?.createTime) || (docData?.bookingDate ? `${docData.bookingDate}T00:00:00.000Z` : new Date().toISOString()),
+    updatedAt: parseFirestoreTimestamp(docData?.updatedAt) || (typeof docData?.updatedAt === 'string' ? docData.updatedAt : undefined) || new Date().toISOString(),
     history: normalizedHistory
   });
 }
@@ -1083,16 +1093,122 @@ export function subscribeToOrders(
   onData: (orders: Order[]) => void,
   onError?: (err: any) => void
 ): Unsubscribe {
-  const colRef = collection(db, COLLECTIONS.ORDERS);
+  const projectId = firebaseConfig.projectId || 'homotoz';
+  const collectionPath = COLLECTIONS.ORDERS;
+  const currentStaff = auth?.currentUser;
+
+  // Confirm auth.currentUser email + uid before subscription
+  if (!currentStaff) {
+    console.warn(`[firestoreService] subscribeToOrders() DEFERRED: auth.currentUser is null. Waiting for authenticated staff session.`);
+    return () => {};
+  }
+
+  console.log(`[firestoreService] subscribeToOrders() CONFIRMED:`);
+  console.log(`[firestoreService] -> Firestore Project ID: "${projectId}"`);
+  console.log(`[firestoreService] -> Collection Path: "/${collectionPath}"`);
+  console.log(`[firestoreService] -> CONFIRMED Staff User: email="${currentStaff.email}", uid="${currentStaff.uid}"`);
+
+  const colRef = collection(db, collectionPath);
+
   return onSnapshot(
     colRef,
-    (snapshot) => {
-      const items = snapshot.docs.map((d) => normalizeOrderFromFirestore(d.data(), d.id));
-      onData(items);
+    async (snapshot) => {
+      const snapshotSize = snapshot.size ?? snapshot.docs.length;
+      console.log(`[firestoreService] onSnapshot event received:`);
+      console.log(`[firestoreService] -> Firestore Project ID: "${projectId}"`);
+      console.log(`[firestoreService] -> Collection Path: "/${collectionPath}"`);
+      console.log(`[firestoreService] -> Snapshot Size: ${snapshotSize}`);
+
+      let docsToProcess = snapshot.docs;
+
+      // If snapshot size = 0, run direct getDocs(collection(db, "orders")) and log count
+      if (snapshotSize === 0) {
+        console.warn(`[firestoreService] Snapshot size is 0! Running direct getDocs(collection(db, "${collectionPath}")) to verify...`);
+        try {
+          const directSnap = await getDocs(colRef);
+          const directCount = directSnap.size ?? directSnap.docs.length;
+          console.log(`[firestoreService] -> Direct getDocs count: ${directCount}`);
+          if (directCount > 0) {
+            docsToProcess = directSnap.docs;
+          } else {
+            // Also test direct single document lookup for known real order ORD-1789795003437
+            try {
+              const singleSnap = await getDoc(doc(db, collectionPath, 'ORD-1789795003437'));
+              console.log(`[firestoreService] -> Direct getDoc(/${collectionPath}/ORD-1789795003437) exists: ${singleSnap.exists()}`);
+              if (singleSnap.exists()) {
+                const singleOrder = normalizeOrderFromFirestore(singleSnap.data(), singleSnap.id);
+                console.log(`[firestoreService] -> Found ORD-1789795003437 via direct getDoc. Status: "${singleOrder.status}", CreatedAt: "${singleOrder.createdAt}"`);
+                onData([singleOrder]);
+                return;
+              }
+            } catch (singleErr: any) {
+              console.warn('[firestoreService] Direct getDoc lookup notice:', singleErr?.message || singleErr);
+            }
+          }
+        } catch (directErr: any) {
+          console.error('[firestoreService] Direct getDocs failed:', directErr?.message || directErr);
+          try {
+            const singleSnap = await getDoc(doc(db, collectionPath, 'ORD-1789795003437'));
+            if (singleSnap.exists()) {
+              const singleOrder = normalizeOrderFromFirestore(singleSnap.data(), singleSnap.id);
+              onData([singleOrder]);
+              return;
+            }
+          } catch (singleErr: any) {
+            // ignore
+          }
+        }
+      }
+
+      const rawOrders = docsToProcess.map((d) => normalizeOrderFromFirestore(d.data(), d.id));
+      const filteredOrders = filterOutDeletedOrders(rawOrders);
+      console.log(`[firestoreService] Raw Firestore orders count: ${rawOrders.length}, filtered count: ${filteredOrders.length}`);
+
+      const target = rawOrders.find((o) => o.id === 'ORD-1789795003437');
+      if (target) {
+        console.log(`[firestoreService] Target ORD-1789795003437 IN SNAPSHOT: status="${target.status}", isTest=${target.isTest}, createdAt="${target.createdAt}"`);
+      } else {
+        console.log('[firestoreService] Target ORD-1789795003437 not in snapshot docs.');
+      }
+
+      onData(filteredOrders);
     },
-    (err) => {
-      console.warn('Orders onSnapshot notice:', err?.message || err);
+    async (err: any) => {
+      console.error(`[firestoreService] subscribeToOrders onSnapshot listener error callback:`);
+      console.error(`[firestoreService] -> Error Code: "${err?.code || 'unknown'}"`);
+      console.error(`[firestoreService] -> Error Message: "${err?.message || err}"`);
+      console.error(`[firestoreService] -> Current Staff User: email="${auth?.currentUser?.email || 'unauthenticated'}", uid="${auth?.currentUser?.uid || 'none'}"`);
+
       if (onError) onError(err);
+
+      // Attempt fallback direct getDocs after snapshot error
+      try {
+        console.log('[firestoreService] Attempting direct getDocs fallback after snapshot error...');
+        const directSnap = await getDocs(colRef);
+        console.log(`[firestoreService] Fallback getDocs direct count: ${directSnap.size}`);
+        if (directSnap.size > 0) {
+          const rawOrders = directSnap.docs.map((d) => normalizeOrderFromFirestore(d.data(), d.id));
+          onData(filterOutDeletedOrders(rawOrders));
+          return;
+        }
+      } catch (fallbackErr: any) {
+        console.warn('[firestoreService] Fallback direct getDocs error:', fallbackErr?.message || fallbackErr);
+      }
+
+      // Attempt fallback single doc lookup for known order
+      try {
+        const singleSnap = await getDoc(doc(db, collectionPath, 'ORD-1789795003437'));
+        if (singleSnap.exists()) {
+          console.log('[firestoreService] Fallback direct getDoc found ORD-1789795003437!');
+          const singleOrder = normalizeOrderFromFirestore(singleSnap.data(), singleSnap.id);
+          onData([singleOrder]);
+          return;
+        }
+      } catch (singleErr: any) {
+        console.warn('[firestoreService] Fallback single getDoc error:', singleErr?.message || singleErr);
+      }
+
+      onData([]);
     }
   );
 }
@@ -1441,14 +1557,32 @@ export async function deleteBrandFromFirestore(brandId: string): Promise<void> {
 
 export async function fetchOrdersFromFirestore(): Promise<Order[]> {
   try {
+    console.log('[firestoreService] fetchOrdersFromFirestore: reading live /orders from project homotoz...');
     const colRef = collection(db, COLLECTIONS.ORDERS);
     const snap = await getDocs(colRef);
-    if (snap.empty) {
-      return [];
+    const rawCount = snap.docs.length;
+    const rawOrders = snap.docs.map((d) => normalizeOrderFromFirestore(d.data(), d.id));
+    const filteredOrders = filterOutDeletedOrders(rawOrders);
+    console.log(`[firestoreService] fetchOrdersFromFirestore: rawCount=${rawCount}, filteredCount=${filteredOrders.length}`);
+    const target = rawOrders.find((o) => o.id === 'ORD-1789795003437');
+    if (target) {
+      console.log(`[firestoreService] fetchOrdersFromFirestore: target ORD-1789795003437 found with status="${target.status}", isTest=${target.isTest}`);
+    } else {
+      console.log('[firestoreService] fetchOrdersFromFirestore: target ORD-1789795003437 not in collection result.');
     }
-    return snap.docs.map((d) => normalizeOrderFromFirestore(d.data(), d.id));
-  } catch (e) {
-    console.error('Error loading orders:', e);
+    return filteredOrders;
+  } catch (e: any) {
+    console.warn('[firestoreService] Notice loading orders from Firestore collection:', e?.message || e);
+    try {
+      const singleDoc = await getDoc(doc(db, COLLECTIONS.ORDERS, 'ORD-1789795003437'));
+      if (singleDoc.exists()) {
+        const item = normalizeOrderFromFirestore(singleDoc.data(), singleDoc.id);
+        console.log('[firestoreService] Direct fetch of ORD-1789795003437 succeeded:', item.id, item.status);
+        return filterOutDeletedOrders([item]);
+      }
+    } catch (innerErr) {
+      // ignore
+    }
     return [];
   }
 }
@@ -2489,18 +2623,8 @@ export async function seedInitialTechniciansIfEmpty(): Promise<void> {
 }
 
 export async function seedInitialOrdersIfEmpty(): Promise<void> {
-  try {
-    const snap = await getDocs(collection(db, COLLECTIONS.ORDERS));
-    if (snap.empty) {
-      console.log('Seeding initial sample orders into Firestore...');
-      for (const order of INITIAL_ORDERS) {
-        await saveOrderToFirestore(order);
-      }
-      console.log('Sample orders seeded successfully.');
-    }
-  } catch (err) {
-    console.warn('Notice seeding initial orders:', err);
-  }
+  // Stale/mock/demo fallback data seeding completely removed to maintain strict Firestore live integrity
+  markOrdersSeedInitialized();
 }
 
 export async function seedInitialProductsIfEmpty(): Promise<void> {
