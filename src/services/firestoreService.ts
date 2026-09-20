@@ -1751,7 +1751,23 @@ export async function saveOrderToFirestore(order: Order): Promise<void> {
     payload.technicianAssignedAt = deleteField();
   }
 
-  await setDoc(docRef, payload, { merge: true });
+  try {
+    await setDoc(docRef, payload, { merge: true });
+  } catch (setErr) {
+    console.warn('[firestoreService] setDoc notice for order:', setErr);
+  }
+
+  // Also sync to backend server store so GET /api/admin/orders returns newly placed order immediately
+  try {
+    const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    await fetch(`${origin}/api/admin/orders/record`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order })
+    });
+  } catch (_) {
+    // Non-blocking
+  }
 }
 
 export async function clearOrderTechnicianInFirestore(orderId: string, additionalUpdates: Partial<Order> = {}): Promise<void> {

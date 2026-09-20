@@ -110,9 +110,11 @@ import {
   subscribeToBrands,
   saveBrandToFirestore,
   toggleBrandActiveInFirestore,
-  deleteBrandFromFirestore
+  deleteBrandFromFirestore,
+  normalizeOrderFromFirestore
 } from '../services/firestoreService';
-import { auth, isFirebaseConfigured } from '../lib/firebase';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { auth, db, isFirebaseConfigured } from '../lib/firebase';
 import { logAuditEvent } from '../services/adminManagementService';
 import {
   apiAssignOrderTechnician,
@@ -130,6 +132,7 @@ import {
   syncRemoteDeletedOrders
 } from '../services/deletedOrdersStore';
 import { useAuth } from './AuthContext';
+import { generateCanonicalOrderId } from '../services/orderRepository';
 import {
   triggerOrderPlacedNotification,
   triggerTechnicianAssignedNotification,
@@ -275,6 +278,8 @@ interface AdminDataContextType {
   bulkDeleteOrders: (orderIds: string[], reason?: string) => Promise<BulkDeleteOrdersApiResponse>;
   refreshOrders: () => Promise<void>;
   recordOrderPayment: (orderId: string, amount: number, method: Order['paymentMethod']) => Promise<void>;
+  isOrdersLoading: boolean;
+  ordersListenerError: string | null;
 
   // Customers
   customers: Customer[];
@@ -439,6 +444,8 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [services, setServices] = useState<ServiceItem[]>([]);
   const [serviceComplaints, setServiceComplaints] = useState<ServiceComplaintRequest[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [isOrdersLoading, setIsOrdersLoading] = useState<boolean>(true);
+  const [ordersListenerError, setOrdersListenerError] = useState<string | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerActivities, setCustomerActivities] = useState<CustomerActivity[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -553,69 +560,6 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
     });
 
-    // 2. Gate private Firestore listeners: when auth becomes ready, immediately attach /orders listener
-    const effectiveStaff = firebaseUser || auth?.currentUser;
-    const authResolved = effectiveStaff ? (effectiveStaff.email || effectiveStaff.uid) : 'none';
-    const isAuthFullyReady = (isAuthReady || !!auth?.currentUser) && !isAuthLoading && !!effectiveStaff;
-
-    console.log(`[AdminDataContext Orders Diagnostics Check] authResolved=${authResolved}, isAuthReady=${isAuthReady}, isAuthLoading=${isAuthLoading}, isAuthFullyReady=${isAuthFullyReady}`);
-
-    if (!isAuthFullyReady) {
-      console.log(`[AdminDataContext Orders Diagnostics]
-auth resolved: ${authResolved}
-isAuthReady: ${isAuthReady}
-isAuthLoading: ${isAuthLoading}
-listener attached: false
-snapshot size: 0`);
-      return () => {
-        unsubProducts();
-        unsubBrands();
-        unsubServices();
-        unsubAMCPlans();
-      };
-    }
-
-    console.log(`[AdminDataContext Orders Diagnostics]
-auth resolved: ${authResolved}
-isAuthReady: ${isAuthReady}
-isAuthLoading: ${isAuthLoading}
-listener attached: true
-snapshot size: ${orders.length}`);
-
-    const unsubOrders = subscribeToOrders(
-      (realtimeOrders) => {
-        const snapshotSize = realtimeOrders?.length || 0;
-        console.log(`[AdminDataContext Orders Diagnostics]
-auth resolved: ${authResolved}
-isAuthReady: ${isAuthReady}
-isAuthLoading: ${isAuthLoading}
-listener attached: true
-snapshot size: ${snapshotSize}`);
-
-        console.log('[AdminDataContext Orders Diagnostics JSON]', {
-          'auth resolved': authResolved,
-          'isAuthReady': isAuthReady,
-          'isAuthLoading': isAuthLoading,
-          'listener attached': true,
-          'snapshot size': snapshotSize
-        });
-
-        // verify HMTZ-ORD-1789814421183 appears
-        const targetOrder = realtimeOrders?.find(
-          (o) => o.id === 'HMTZ-ORD-1789814421183' || (o as any).orderId === 'HMTZ-ORD-1789814421183'
-        );
-        console.log(`[AdminDataContext] HMTZ-ORD-1789814421183 appears in realtime snapshot: ${!!targetOrder}`);
-
-        if (realtimeOrders && realtimeOrders.length > 0) {
-          setOrders(realtimeOrders);
-        }
-      },
-      (err) => {
-        console.error('[AdminDataContext] Realtime orders onSnapshot error:', err?.message || err);
-        // CRITICAL: Do NOT set orders=[] on permission-denied or errors!
-      }
-    );
-
     const unsubCustomers = subscribeToCustomers((realtimeCustomers) => {
       setCustomers(realtimeCustomers || []);
     });
@@ -670,7 +614,6 @@ snapshot size: ${snapshotSize}`);
       unsubProducts();
       unsubBrands();
       unsubServices();
-      unsubOrders();
       unsubCustomers();
       unsubCustomerActivity();
       unsubTechnicians();
@@ -685,7 +628,40 @@ snapshot size: ${snapshotSize}`);
       unsubAMCVisits();
       unsubSettings();
     };
-  }, [isFirebaseConfigured, isAuthReady, isAuthLoading, firebaseUser]);
+  }, [isFirebaseConfigured]);
+
+  // 6. Admin Portal OrdersPage/AdminDataContext must load orders from this backend endpoint.
+  // Do NOT depend on client Firestore /orders listener for initial order list.
+  const refreshOrders = useCallback(async () => {
+    try {
+      setIsOrdersLoading(true);
+      console.log('[AdminDataContext] refreshOrders: fetching authoritative orders from backend /api/admin/orders...');
+      const result = await apiFetchOrders();
+      if (result && Array.isArray(result.orders)) {
+        const filtered = filterOutDeletedOrders(result.orders);
+        const targetOrderInUi = filtered.some(
+          (o) => o.id === 'HMTZ-ORD-1789893513934' || (o as any).orderId === 'HMTZ-ORD-1789893513934'
+        );
+        console.log(`[AdminDataContext] refreshOrders complete. Total orders: ${filtered.length}. Target order HMTZ-ORD-1789893513934 in API: ${result.targetOrderExists}. In UI state: ${targetOrderInUi}`);
+        setOrders(filtered);
+        setOrdersListenerError(null);
+      } else {
+        setOrdersListenerError('Backend returned empty or invalid response');
+      }
+    } catch (err: any) {
+      console.error('[AdminDataContext] Backend /api/admin/orders error:', err);
+      const errMsg = err?.message || String(err);
+      setOrdersListenerError(errMsg);
+    } finally {
+      setIsOrdersLoading(false);
+    }
+  }, []);
+
+  // 7. Refresh orders: immediately after portal login
+  useEffect(() => {
+    console.log('[AdminDataContext Orders Backend Init] Triggering backend orders fetch...');
+    refreshOrders().catch(console.warn);
+  }, [isAuthReady, isAuthLoading, firebaseUser, refreshOrders]);
 
   const getCategoryId = (category: ProductCategory | string): string => {
     switch (category) {
@@ -1424,16 +1400,17 @@ snapshot size: ${snapshotSize}`);
     }
   };
 
-  const createOrder = async (orderData: Omit<Order, 'id' | 'bookingDate' | 'history'>) => {
+  const createOrder = async (orderData: Omit<Order, 'id' | 'bookingDate' | 'history'> & { id?: string; bookingDate?: string; history?: any[] }) => {
     const now = new Date();
     const formattedDate = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-    const newId = `ORD-${Math.floor(9000 + Math.random() * 999)}`;
+    // Disabled legacy ORD-9xxx generation: preserve exact incoming order ID (e.g. HMTZ-ORD-*) or generate canonical HMTZ-ORD-*
+    const newId = (orderData as any).id || (orderData as any).orderId || generateCanonicalOrderId();
     
     const newOrder: Order = {
       ...orderData,
       id: newId,
-      bookingDate: formattedDate,
-      history: [
+      bookingDate: (orderData as any).bookingDate || formattedDate,
+      history: (orderData as any).history || [
         { timestamp: formattedDate, action: 'Order Created by Admin Portal', actor: 'Admin' }
       ]
     };
@@ -1584,6 +1561,7 @@ snapshot size: ${snapshotSize}`);
           orderId,
           status
         });
+        await refreshOrders().catch(console.warn);
       } catch (e: any) {
         console.error('Error updating order status via Cloud Run API:', e);
         addToast('error', 'Status Update Failed', e?.message || 'Failed to update order status via API');
@@ -1761,6 +1739,7 @@ snapshot size: ${snapshotSize}`);
 
     if (updatedNewTech) await saveTechnicianToFirestore(updatedNewTech).catch((e) => console.warn('Tech save deferred:', e));
     if (updatedPrevTech) await saveTechnicianToFirestore(updatedPrevTech).catch((e) => console.warn('Prev tech save deferred:', e));
+    await refreshOrders().catch(console.warn);
 
     // Automated notification to customer about technician assignment
     if (updatedOrder) {
@@ -1847,28 +1826,9 @@ snapshot size: ${snapshotSize}`);
     addToast('warning', 'Technician Unassigned', `Removed technician from Order ${orderId}.`);
 
     if (updatedPrevTech) await saveTechnicianToFirestore(updatedPrevTech).catch((e) => console.warn('Prev tech save deferred:', e));
+    await refreshOrders().catch(console.warn);
     // Server-side firebase-admin creates the audit log record during apiAssignOrderTechnician unassignment mutation.
   };
-
-  const refreshOrders = useCallback(async () => {
-    try {
-      console.log('[AdminDataContext] refreshOrders: fetching live orders from Firestore (project: homotoz)...');
-      let freshOrders = await fetchOrdersFromFirestore();
-      if (!freshOrders || freshOrders.length === 0) {
-        const serverOrders = await apiFetchOrders();
-        if (serverOrders && serverOrders.length > 0) {
-          freshOrders = serverOrders;
-        }
-      }
-      if (freshOrders) {
-        const filtered = filterOutDeletedOrders(freshOrders);
-        console.log(`[AdminDataContext] refreshOrders complete. Setting orders: ${filtered.length}`);
-        setOrders(filtered);
-      }
-    } catch (err) {
-      console.warn('Notice refreshing orders:', err);
-    }
-  }, []);
 
   const deleteOrder = async (orderId: string, reason?: string) => {
     const targetOrder = orders.find((o) => o.id === orderId);
@@ -2085,6 +2045,7 @@ snapshot size: ${snapshotSize}`);
         notes: params.notes,
         collectedBy: params.collectedBy
       });
+      await refreshOrders().catch(console.warn);
       // Server-side firebase-admin creates the audit log record during apiUpdateOrderPayment mutation.
     } catch (err: any) {
       console.error('Error saving payment transaction via API:', err);
@@ -4288,6 +4249,8 @@ snapshot size: ${snapshotSize}`);
         updateComplaintStatus,
         addComplaintRequest,
         orders,
+        isOrdersLoading,
+        ordersListenerError,
         createOrder,
         updateOrderStatus,
         assignOrderTechnician,

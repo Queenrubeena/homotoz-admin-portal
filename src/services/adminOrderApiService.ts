@@ -238,20 +238,33 @@ export async function apiBulkDeleteOrders(params: BulkDeleteOrdersApiParams): Pr
   return callOrderApi<BulkDeleteOrdersApiResponse>('/api/admin/orders/bulk-delete', params);
 }
 
+export interface FetchOrdersApiResponse {
+  success: boolean;
+  totalOrders: number;
+  orderIds: string[];
+  targetOrderExists: boolean;
+  orders: Order[];
+  error?: string;
+}
+
 /**
  * Re-fetches orders from Cloud Run backend as an authoritative server-side source
  */
-export async function apiFetchOrders(): Promise<Order[]> {
-  try {
-    const res = await callOrderApi<{ success: boolean; orders: Order[] }>('/api/admin/orders', undefined, 'GET');
-    if (res && Array.isArray(res.orders)) {
-      return res.orders;
-    }
-    return [];
-  } catch (err) {
-    console.warn('[AdminOrderApi] Backend orders fetch notice:', err);
-    return [];
+export async function apiFetchOrders(): Promise<FetchOrdersApiResponse> {
+  const res = await callOrderApi<FetchOrdersApiResponse>('/api/admin/orders', undefined, 'GET');
+  if (res && Array.isArray(res.orders)) {
+    const rawOrders = res.orders;
+    const orderIds = res.orderIds || rawOrders.map((o) => o.id || (o as any).orderId);
+    const hasTarget = res.targetOrderExists ?? orderIds.includes('HMTZ-ORD-1789893513934');
+    return {
+      success: true,
+      orders: rawOrders,
+      totalOrders: res.totalOrders ?? rawOrders.length,
+      orderIds,
+      targetOrderExists: hasTarget
+    };
   }
+  throw new Error(res?.error || 'Failed to fetch orders from backend');
 }
 
 

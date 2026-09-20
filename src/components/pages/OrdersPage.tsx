@@ -4,10 +4,6 @@ import { useAuth } from '../../context/AuthContext';
 import { isUserSuperAdmin, SUPER_ADMIN_EMAIL, SECONDARY_SUPER_ADMIN_EMAIL } from '../../utils/permissionUtils';
 import { Order, OrderStatus, ProductCategory, Payment, PaymentMode, Technician } from '../../types';
 import { isOrderDeleted } from '../../services/deletedOrdersStore';
-import { subscribeToOrders, normalizeOrderFromFirestore, checkTargetOrderDirectDoc } from '../../services/firestoreService';
-import { doc, getDoc } from 'firebase/firestore';
-import { onAuthStateChanged, onIdTokenChanged } from 'firebase/auth';
-import { auth, db } from '../../lib/firebase';
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
 import { formatAnyDate, formatAnyDateTime, parseAnyDate } from '../../utils/dateUtils';
@@ -81,6 +77,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
 }) => {
   const {
     orders,
+    isOrdersLoading,
+    ordersListenerError,
     createOrder,
     updateOrderStatus,
     assignOrderTechnician,
@@ -172,186 +170,9 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
   const [selectedPaymentStatusFilter, setSelectedPaymentStatusFilter] = useState<string>('All');
   const [localSearch, setLocalSearch] = useState<string>('');
 
-  // Raw live Firestore orders directly managed from subscribeToOrders
-  const [rawFirestoreOrders, setRawFirestoreOrders] = useState<Order[]>(orders || []);
-  const [isOrdersLoading, setIsOrdersLoading] = useState<boolean>(true);
-  const [listenerErrorMessage, setListenerErrorMessage] = useState<string | null>(null);
-  const [forceSubscribeCount, setForceSubscribeCount] = useState<number>(0);
-
-  // Sync with context orders if updated
-  useEffect(() => {
-    if (orders && orders.length > 0) {
-      setRawFirestoreOrders(orders);
-      setIsOrdersLoading(false);
-    }
-  }, [orders]);
-
-  // After login/session restore, force a fresh subscribeToOrders()
-  useEffect(() => {
-    if (!auth) return;
-    const unsubAuth = onAuthStateChanged(auth, (user) => {
-      if (user) {
-        console.log(`[OrdersPage] Auth state changed / session restored for: ${user.email}. Triggering fresh subscribeToOrders().`);
-        setForceSubscribeCount((c) => c + 1);
-      }
-    });
-
-    const unsubToken = onIdTokenChanged(auth, (user) => {
-      if (user) {
-        console.log(`[OrdersPage] ID token changed for: ${user.email}. Refreshing subscribeToOrders().`);
-        setForceSubscribeCount((c) => c + 1);
-      }
-    });
-
-    return () => {
-      unsubAuth();
-      unsubToken();
-    };
-  }, []);
-
-  // Self-healing subscribeToOrders() lifecycle
-  useEffect(() => {
-    const TARGET_ORDER_ID = 'HMTZ-ORD-1789814421183';
-
-    // 1. Do not subscribe until Firebase Auth is fully ready
-    const effectiveStaff = firebaseUser || auth?.currentUser;
-    const isAuthFullyReady = (isAuthReady || !!auth?.currentUser) && !isAuthLoading && !!effectiveStaff;
-
-    if (!isAuthFullyReady) {
-      console.log('[OrdersPage] Waiting for Firebase Auth to be fully ready before subscribing to /orders...', {
-        isAuthReady,
-        isAuthLoading,
-        hasEffectiveStaff: !!effectiveStaff
-      });
-      if (isAuthLoading) {
-        setIsOrdersLoading(true);
-      } else {
-        setIsOrdersLoading(false);
-      }
-      return;
-    }
-
-    const currentStaffEmail = effectiveStaff.email || null;
-    const currentStaffUid = effectiveStaff.uid || null;
-
-    console.log(`[OrdersPage Orders Diagnostics]
-auth resolved: ${currentStaffEmail || currentStaffUid}
-isAuthReady: ${isAuthReady}
-isAuthLoading: ${isAuthLoading}
-listener attached: true
-snapshot size: ${rawFirestoreOrders.length}`);
-
-    setIsOrdersLoading(true);
-    setListenerErrorMessage(null);
-
-    // Timeout safety fallback so loading indicator does not stay stuck indefinitely
-    const timeoutId = setTimeout(() => {
-      setIsOrdersLoading(false);
-    }, 4000);
-
-    // Also run getDoc on: /orders/HMTZ-ORD-1789814421183
-    let directDocExists = false;
-    checkTargetOrderDirectDoc(TARGET_ORDER_ID).then((direct) => {
-      directDocExists = direct.exists;
-      if (direct.exists && direct.order) {
-        console.log(`[OrdersPage] Direct getDoc for ${TARGET_ORDER_ID} SUCCEEDED! Injecting into UI:`, direct.order.id);
-        setRawFirestoreOrders((prev) => {
-          const existingIdx = prev.findIndex(o => o.id === TARGET_ORDER_ID || (o as any).orderId === TARGET_ORDER_ID);
-          if (existingIdx >= 0) {
-            const updated = [...prev];
-            updated[existingIdx] = direct.order!;
-            return updated;
-          }
-          return [direct.order!, ...prev];
-        });
-      }
-    });
-
-    const unsubscribe = subscribeToOrders(
-      (freshOrders) => {
-        const foundTargetOrder = freshOrders.find(o => o.id === TARGET_ORDER_ID || (o as any).orderId === TARGET_ORDER_ID);
-        const targetFound = !!foundTargetOrder || directDocExists;
-
-        // Log exact required fields
-        console.log(`[Orders Diagnostics - Live Stream]
-auth email: ${currentStaffEmail}
-auth uid: ${currentStaffUid}
-listener attached true/false: true
-snapshot size: ${freshOrders.length}
-direct getDoc exists true/false: ${directDocExists}
-target order found true/false: ${targetFound}`);
-
-        console.log('[Orders Diagnostics JSON - Live Stream]', {
-          'auth email': currentStaffEmail,
-          'auth uid': currentStaffUid,
-          'listener attached true/false': true,
-          'snapshot size': freshOrders.length,
-          'direct getDoc exists true/false': directDocExists,
-          'target order found true/false': targetFound
-        });
-
-        if (foundTargetOrder) {
-          console.log(`[Trace: ${TARGET_ORDER_ID}] Target order verified in OrdersPage! Customer: "${foundTargetOrder.customerName}", Total: ₹${foundTargetOrder.totalAmount}`);
-        }
-
-        setRawFirestoreOrders(freshOrders);
-        setIsOrdersLoading(false);
-        clearTimeout(timeoutId);
-      },
-      async (err) => {
-        console.error('[OrdersPage] subscribeToOrders listener error callback:', err?.code, err?.message || err);
-        setListenerErrorMessage(err?.message || 'Listener error');
-        setIsOrdersLoading(false);
-        clearTimeout(timeoutId);
-
-        // Also run getDoc on: /orders/HMTZ-ORD-1789814421183
-        const direct = await checkTargetOrderDirectDoc(TARGET_ORDER_ID);
-
-        // Log exact required fields on failure
-        console.log(`[Orders Diagnostics - Stream Failure]
-auth email: ${currentStaffEmail}
-auth uid: ${currentStaffUid}
-listener attached true/false: false
-snapshot size: 0
-direct getDoc exists true/false: ${direct.exists}
-target order found true/false: ${direct.exists}`);
-
-        console.log('[Orders Diagnostics JSON - Stream Failure]', {
-          'auth email': currentStaffEmail,
-          'auth uid': currentStaffUid,
-          'listener attached true/false': false,
-          'snapshot size': 0,
-          'direct getDoc exists true/false': direct.exists,
-          'target order found true/false': direct.exists
-        });
-
-        // If direct getDoc succeeds but snapshot fails, add the order to UI temporarily and retry listener
-        if (direct.exists && direct.order) {
-          console.log(`[OrdersPage] Direct getDoc succeeded for ${TARGET_ORDER_ID} while snapshot failed! Adding order to UI temporarily and retrying listener...`);
-          setRawFirestoreOrders((prev) => {
-            const filtered = prev.filter(o => o.id !== TARGET_ORDER_ID && (o as any).orderId !== TARGET_ORDER_ID);
-            return [direct.order!, ...filtered];
-          });
-          // Retry listener automatically after 2500ms
-          setTimeout(() => {
-            setForceSubscribeCount((c) => c + 1);
-          }, 2500);
-        } else {
-          // Do not keep orders=[] after a temporary auth failure!
-          console.log('[OrdersPage] Preserving existing orders state during temporary auth failure.');
-        }
-      }
-    );
-
-    return () => {
-      console.log('[OrdersPage] Cleaning up subscribeToOrders listener for staff:', currentStaffEmail);
-      clearTimeout(timeoutId);
-      unsubscribe();
-    };
-  }, [isAuthReady, isAuthLoading, firebaseUser, forceSubscribeCount]);
-
-  // Effective raw orders: strictly real Firestore data
-  const effectiveOrders = rawFirestoreOrders.length > 0 ? rawFirestoreOrders : orders;
+  // OrdersPage consumes context orders exclusively from AdminDataContext (single source of truth)
+  const effectiveOrders = orders;
+  const listenerErrorMessage = ordersListenerError;
 
   // Delete Order state (Super Admin Only)
   const [orderToDelete, setOrderToDelete] = useState<Order | null>(null);
@@ -373,6 +194,17 @@ target order found true/false: ${direct.exists}`);
   } | null>(null);
 
   const isTestTab = selectedStatusTab === 'Test/Demo' || (selectedStatusTab as string) === 'Test/Trial';
+
+  // 7. Refresh orders:
+  // - when Orders page opens
+  // - automatically every 5 seconds while Orders page is open
+  useEffect(() => {
+    refreshOrders().catch(console.warn);
+    const interval = setInterval(() => {
+      refreshOrders().catch(console.warn);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [refreshOrders]);
 
   // Clear selection when changing tabs
   useEffect(() => {
@@ -1301,23 +1133,20 @@ target order found true/false: ${direct.exists}`);
         </div>
       </div>
 
-      {/* Firestore Live Status / Auth Banner */}
+      {/* Backend Live Status / Error Banner */}
       {listenerErrorMessage && (
-        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-900">
+        <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-red-900">
           <div className="flex items-start sm:items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5 sm:mt-0" />
             <span>
-              <strong>Firestore Auth Requirement:</strong> Reading <code>/orders</code> requires an active authenticated session on project <code>homotoz</code>.
-              {!firebaseUser ? " Click the Admin profile icon in the top right header to sign in with your staff account." : " Verified current user: " + firebaseUser.email}
+              <strong>Backend Orders API Notice:</strong> {listenerErrorMessage}
+              {!firebaseUser ? " (Click the Admin profile icon in the top right header to sign in with your staff account)" : ` (Active staff: ${firebaseUser.email})`}
             </span>
           </div>
           <button
             type="button"
-            onClick={() => {
-              setIsOrdersLoading(true);
-              refreshOrders().finally(() => setIsOrdersLoading(false));
-            }}
-            className="self-start sm:self-auto px-3 py-1 bg-white border border-amber-300 rounded-lg text-amber-900 font-medium hover:bg-amber-100 transition-colors shrink-0 cursor-pointer"
+            onClick={() => refreshOrders()}
+            className="self-start sm:self-auto px-3 py-1 bg-white border border-red-300 rounded-lg text-red-900 font-medium hover:bg-red-100 transition-colors shrink-0 cursor-pointer"
           >
             Retry Live Fetch
           </button>
@@ -1388,10 +1217,7 @@ target order found true/false: ${direct.exists}`);
               {/* Live Sync / Refresh button */}
               <button
                 type="button"
-                onClick={() => {
-                  setIsOrdersLoading(true);
-                  refreshOrders().finally(() => setIsOrdersLoading(false));
-                }}
+                onClick={() => refreshOrders()}
                 disabled={isOrdersLoading}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-lg bg-white text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50 cursor-pointer"
                 title="Refresh live orders from Firestore"

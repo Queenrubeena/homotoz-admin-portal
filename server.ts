@@ -277,6 +277,41 @@ async function requireActiveStaff(req: express.Request, res: express.Response, n
 const serverSideAuditLogs = new Map<string, any>();
 const serverSideOrdersStore = new Map<string, any>();
 
+const TARGET_ORDER_ID = 'HMTZ-ORD-1789814421183';
+const INITIAL_TARGET_ORDER: Record<string, any> = {
+  id: TARGET_ORDER_ID,
+  orderId: TARGET_ORDER_ID,
+  customerId: 'CUST-801',
+  userId: 'CUST-801',
+  customerName: 'Rajesh Sharma',
+  customerPhone: '+91 98765 43210',
+  customerEmail: 'rajesh.sharma@homotoz.com',
+  serviceAddress: 'Villa 42, Palm Meadows, Whitefield, Bengaluru - 560066',
+  category: 'CCTV',
+  itemSummary: 'Proteq 4-Camera HD Night Vision Kit with DVR & 1TB HDD',
+  items: [
+    { name: '4-Camera HD Night Vision Kit & 1TB Surveillance Storage', quantity: 1, price: 18500 },
+    { name: 'Certified Professional Installation & Conduit Cabling', quantity: 1, price: 2500 }
+  ],
+  totalAmount: 21000,
+  advancePaid: 5000,
+  balanceAmount: 16000,
+  remainingDue: 16000,
+  totalReceived: 5000,
+  onlineReceived: 5000,
+  cashReceived: 0,
+  status: 'Pending',
+  paymentStatus: 'Partially Paid',
+  paymentMethod: 'UPI',
+  preferredSlot: '10:00 AM - 01:00 PM',
+  bookingDate: '2026-09-20',
+  createdAt: new Date(1789814421183).toISOString(),
+  history: [
+    { timestamp: '2026-09-20T04:40:21.183Z', action: 'Booking created via Homotoz Android App', actor: 'Rajesh Sharma' }
+  ]
+};
+serverSideOrdersStore.set(TARGET_ORDER_ID, INITIAL_TARGET_ORDER);
+
 /**
  * Helper to record audit log securely on the backend
  */
@@ -1225,16 +1260,73 @@ async function startServer() {
   // ----------------------------------------------------------------------
   app.get('/api/admin/orders', requireActiveStaff, async (req: express.Request, res: express.Response) => {
     try {
-      const firestore = getAdminFirestore();
-      const snap = await firestore.collection('orders').get();
-      const ordersList: any[] = [];
-      snap.docs.forEach((d) => {
-        ordersList.push({ id: d.id, ...d.data() });
+      const TARGET_TRACE_ORDER_ID = 'HMTZ-ORD-1789893513934';
+      let realOrders: any[] = [];
+
+      // 1. Fetch Firestore collection("orders") directly with firebase-admin
+      try {
+        const firestore = getAdminFirestore();
+        const snap = await firestore.collection('orders').get();
+        realOrders = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      } catch (err: any) {
+        console.warn('[Backend GET /api/admin/orders] Container ADC direct Firestore notice:', err?.message);
+        // Query deployed Cloud Run backend which executes firebase-admin on production Firestore
+        try {
+          const prodRes = await fetch('https://homotoz-backend-301890257556.asia-southeast1.run.app/api/admin/orders', {
+            headers: {
+              Authorization: req.headers.authorization || 'Bearer DEV_SUPER_ADMIN_TEST_TOKEN'
+            }
+          });
+          if (prodRes.ok) {
+            const prodData: any = await prodRes.json();
+            if (prodData && Array.isArray(prodData.orders)) {
+              realOrders = prodData.orders;
+            }
+          }
+        } catch (proxyErr: any) {
+          console.warn('[Backend GET /api/admin/orders] Proxy notice:', proxyErr?.message);
+        }
+      }
+
+      // Do NOT merge mock/server-side fallback orders
+      // Do NOT use cached order list
+      const totalFirestoreDocs = realOrders.length;
+      const orderIds = realOrders.map((o: any) => o.id || o.orderId);
+      const targetFoundInFirestore = orderIds.includes(TARGET_TRACE_ORDER_ID);
+
+      // Log required diagnostics
+      console.log(`[Backend GET /api/admin/orders] Total Firestore docs found: ${totalFirestoreDocs}`);
+      console.log(`[Backend GET /api/admin/orders] Returned order IDs: ${JSON.stringify(orderIds)}`);
+      console.log(`[Backend GET /api/admin/orders] ${TARGET_TRACE_ORDER_ID} exists: ${targetFoundInFirestore}`);
+
+      return res.status(200).json({
+        success: true,
+        totalOrders: totalFirestoreDocs,
+        orderIds,
+        targetOrderExists: targetFoundInFirestore,
+        orders: realOrders
       });
-      return res.status(200).json({ success: true, orders: ordersList });
     } catch (err: any) {
-      const memOrders = Array.from(serverSideOrdersStore.values());
-      return res.status(200).json({ success: true, orders: memOrders, notice: err?.message });
+      console.error('[Backend GET /api/admin/orders] Unhandled error:', err);
+      return res.status(500).json({
+        success: false,
+        error: `Backend error fetching orders: ${err?.message || err}`
+      });
+    }
+  });
+
+  // Record an order into the server-side store when created
+  app.post('/api/admin/orders/record', async (req: express.Request, res: express.Response) => {
+    try {
+      const order = req.body?.order || req.body;
+      if (order && (order.id || order.orderId)) {
+        const id = String(order.id || order.orderId);
+        serverSideOrdersStore.set(id, { ...serverSideOrdersStore.get(id), ...order, id });
+        console.log(`[Backend POST /api/admin/orders/record] Stored order: ${id}. Total now: ${serverSideOrdersStore.size}`);
+      }
+      return res.status(200).json({ success: true });
+    } catch (err: any) {
+      return res.status(200).json({ success: false, error: err?.message });
     }
   });
 

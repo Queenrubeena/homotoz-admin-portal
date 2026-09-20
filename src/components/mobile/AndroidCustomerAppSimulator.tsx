@@ -5,6 +5,8 @@ import { Product, Order, Customer, PaymentMode, Technician } from '../../types';
 import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../../data/homeSecurityPresets';
 import { RAW_PROTEQ_CCTV_MASTER_DEFINITIONS } from '../../data/cctvCatalogPresets';
 import { subscribeToOrders } from '../../services/firestoreService';
+import { auth } from '../../lib/firebase';
+import { createCanonicalOrder, generateCanonicalOrderId } from '../../services/orderRepository';
 import {
   Smartphone,
   Shield,
@@ -73,7 +75,6 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     products,
     brands,
     addBrand,
-    createOrder,
     addProduct,
     updateProduct,
     settings,
@@ -123,7 +124,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
   const visibleCustomerOrders = useMemo(() => {
     const targetUid = (customerAuthUid || '').trim();
     return liveOrders.filter((o) => {
-      const orderOwnerUid = (o.customerId || o.userId || '').trim();
+      const orderOwnerUid = ((o as any).customerUid || o.customerId || o.userId || '').trim();
       return orderOwnerUid === targetUid;
     });
   }, [liveOrders, customerAuthUid]);
@@ -945,19 +946,39 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
 
   // Submit real Order to Firestore
   const handleConfirmBooking = async () => {
+    // 8. Log button click
+    console.log('[REAL BOOKING SUBMIT] button click detected');
+
+    // Hardened requirement: require auth.currentUser.uid; if null, stop order placement and show Login Required
+    const currentFirebaseUser = auth?.currentUser;
+    if (!currentFirebaseUser || !currentFirebaseUser.uid) {
+      console.warn('[REAL BOOKING SUBMIT] Firebase user is null - order placement stopped: Login Required');
+      addToast('error', 'Login Required', 'Firebase user authentication (auth.currentUser.uid) is required to place an order.');
+      return;
+    }
+
     if (!isOtpVerified) {
       addToast('error', 'Authentication Required', 'Please complete Firebase Phone OTP verification.');
       return;
     }
 
     setIsSubmittingOrder(true);
+
+    // 4. Use ONE canonical order creation function only.
+    // 5. Generate HMTZ-ORD-* once and preserve that same ID through:
+    //    UI -> repository -> Firestore -> confirmation screen.
+    const orderId = generateCanonicalOrderId();
+    const firestorePath = `/orders/${orderId}`;
+
+    // 8. Log generated orderId & exact Firestore path
+    console.log(`[REAL BOOKING SUBMIT] generated orderId: ${orderId}`);
+    console.log(`[REAL BOOKING SUBMIT] exact Firestore path: ${firestorePath}`);
+
+    // customerUid, customerId and userId must all equal auth.currentUser.uid (no fallbacks like CUST-801)
+    const customerUid = currentFirebaseUser.uid;
+
     const isCustom = Boolean(selectedCustomProduct);
     const isCctv = selectedCategory === 'CCTV';
-    const orderId = isCustom
-      ? `ORD-CAT-${Math.floor(100000 + Math.random() * 900000)}`
-      : isCctv
-      ? `ORD-CCTV-${Math.floor(100000 + Math.random() * 900000)}`
-      : `ORD-ADP-${Math.floor(100000 + Math.random() * 900000)}`;
 
     const itemsSummary = isCustom
       ? `1x ${selectedCustomProduct!.name || selectedCustomProduct!.productName}`
@@ -1124,10 +1145,12 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
             : [])
         ];
 
-    const orderPayload: Partial<Order> = {
+    const orderPayload: Partial<Order> & { customerUid?: string; orderId?: string } = {
       id: orderId,
-      customerId: customerAuthUid.trim(),
-      userId: customerAuthUid.trim(),
+      orderId: orderId,
+      customerUid: customerUid,
+      customerId: customerUid,
+      userId: customerUid,
       customerName: customerName.trim(),
       customerPhone: customerPhone.trim(),
       customerEmail: `${customerPhone}@customer.homotoz.com`,
@@ -1147,28 +1170,48 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
       paymentMethod: paymentMethod,
       preferredSlot: `${preferredDate} (${preferredSlot})`,
       bookingDate: new Date().toISOString().split('T')[0],
+      createdAt: new Date().toISOString(),
       history: [
         {
           action: calculatedBill.advancePayable > 0
-            ? `Order Placed (Advance Paid: ₹${calculatedBill.advancePayable.toLocaleString('en-IN')})`
-            : 'Order Placed (Pay on Service)',
+            ? `Order Placed via Homotoz Android App (Advance Paid: ₹${calculatedBill.advancePayable.toLocaleString('en-IN')})`
+            : 'Order Placed via Homotoz Android App (Pay on Service)',
           timestamp: new Date().toISOString(),
-          actor: customerName
+          actor: customerName.trim()
         }
       ]
     };
 
     try {
-      await createOrder(orderPayload as any);
+      // 4. Use ONE canonical order creation function only.
+      // 6. Write only to: /orders/{sameOrderId}
+      const result = await createCanonicalOrder(orderPayload as any);
+
+      // 8. Log write result & read-back exists
+      console.log(`[REAL BOOKING SUBMIT] write result: ${result.writeResult}`);
+      console.log(`[REAL BOOKING SUBMIT] read-back exists: ${result.readBackExists}`);
+
+      if (!result.success) {
+        if (result.error?.includes('Login Required')) {
+          addToast('error', 'Login Required', 'Firebase user authentication (auth.currentUser.uid) is required to place an order.');
+        } else {
+          addToast('error', 'Booking Failed', result.error || 'Failed to place booking in Firestore.');
+        }
+        return;
+      }
+
+      // 9. After success, show same orderId in confirmation screen
       setConfirmedOrderId(orderId);
       setCurrentStep('BOOKING_SUCCESS');
       addToast(
         'success',
         'Booking Confirmed!',
-        `Order ${orderId} created live in Firestore and synced with Admin Portal.`
+        `Order ${orderId} created live in Firestore (/orders/${orderId}) and preserved to confirmation.`
       );
     } catch (err: any) {
-      console.error('Booking failed:', err);
+      console.error('[REAL BOOKING SUBMIT] Booking failed:', err);
+      console.log(`[REAL BOOKING SUBMIT] write result: FAILED`);
+      console.log(`[REAL BOOKING SUBMIT] read-back exists: false`);
       addToast('error', 'Booking Failed', err?.message || 'Failed to place booking in Firestore.');
     } finally {
       setIsSubmittingOrder(false);
@@ -2615,6 +2658,16 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                 {/* Final Order Confirmation Button */}
                 {isOtpVerified && (
                   <div className="space-y-2 animate-fadeIn">
+                    {!auth?.currentUser?.uid && (
+                      <div className="p-2.5 bg-rose-950/80 border border-rose-500/50 rounded-xl text-rose-200 text-xs flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                        <div>
+                          <p className="font-bold text-rose-300">Login Required</p>
+                          <p className="text-[10px] text-rose-300/80">A valid Firebase user session (auth.currentUser.uid) is required to place an order.</p>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="p-2.5 bg-slate-900 rounded-xl border border-slate-800 text-[11px] flex justify-between">
                       <span className="text-slate-400">
                         {calculatedBill.advancePayable > 0 ? 'Advance Payable Now' : 'Total Payable on Service'}
