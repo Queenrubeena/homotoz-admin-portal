@@ -182,8 +182,8 @@ export function hasModulePermission(
   return !!modulePerms[action];
 }
 
-export function mapNavigationSectionToModule(sectionName: string): PermissionModule | null {
-  const norm = sectionName.toLowerCase().trim();
+export function mapNavigationSectionToModule(sectionName?: string | null): PermissionModule | null {
+  const norm = (sectionName || '').toLowerCase().trim();
   switch (norm) {
     case 'dashboard':
       return 'dashboard';

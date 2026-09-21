@@ -111,9 +111,9 @@ export const PurchasesPage: React.FC<PurchasesPageProps> = ({
       const query = searchQuery.toLowerCase().trim();
       const matchesSearch =
         !query ||
-        p.billNumber.toLowerCase().includes(query) ||
-        p.supplierName.toLowerCase().includes(query) ||
-        (p.items || []).some((item) => item.productName.toLowerCase().includes(query) || (item.sku || '').toLowerCase().includes(query)) ||
+        (p.billNumber ? p.billNumber.toLowerCase().includes(query) : false) ||
+        (p.supplierName ? p.supplierName.toLowerCase().includes(query) : false) ||
+        (p.items || []).some((item) => (item.productName ? item.productName.toLowerCase().includes(query) : false) || (item.sku ? item.sku.toLowerCase().includes(query) : false)) ||
         (p.notes || '').toLowerCase().includes(query);
 
       // Status

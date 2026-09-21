@@ -159,19 +159,19 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       // Search Query
       const matchQuery =
         !query ||
-        p.name.toLowerCase().includes(query) ||
-        (p.productName && p.productName.toLowerCase().includes(query)) ||
-        (p.model && p.model.toLowerCase().includes(query)) ||
-        p.id.toLowerCase().includes(query) ||
-        (p.productId && p.productId.toLowerCase().includes(query)) ||
-        p.brand.toLowerCase().includes(query) ||
-        p.category.toLowerCase().includes(query) ||
-        (p.itemType && p.itemType.toLowerCase().includes(query)) ||
-        (p.productType && p.productType.toLowerCase().includes(query)) ||
-        (p.cameraType && p.cameraType.toLowerCase().includes(query)) ||
-        (p.subCategory && p.subCategory.toLowerCase().includes(query)) ||
-        (p.specification && p.specification.toLowerCase().includes(query)) ||
-        (p.specifications && p.specifications.toLowerCase().includes(query));
+        (p.name ? p.name.toLowerCase().includes(query) : false) ||
+        (p.productName ? p.productName.toLowerCase().includes(query) : false) ||
+        (p.model ? p.model.toLowerCase().includes(query) : false) ||
+        (p.id ? p.id.toLowerCase().includes(query) : false) ||
+        (p.productId ? p.productId.toLowerCase().includes(query) : false) ||
+        (p.brand ? p.brand.toLowerCase().includes(query) : false) ||
+        (p.category ? p.category.toLowerCase().includes(query) : false) ||
+        (p.itemType ? p.itemType.toLowerCase().includes(query) : false) ||
+        (p.productType ? p.productType.toLowerCase().includes(query) : false) ||
+        (p.cameraType ? p.cameraType.toLowerCase().includes(query) : false) ||
+        (p.subCategory ? p.subCategory.toLowerCase().includes(query) : false) ||
+        (p.specification ? p.specification.toLowerCase().includes(query) : false) ||
+        (p.specifications ? p.specifications.toLowerCase().includes(query) : false);
 
       return matchCat && matchCctvGroup && matchBrand && matchStatus && matchQuery;
     });
@@ -316,7 +316,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       (p) =>
         p.id === item.productId ||
         p.productId === item.productId ||
-        (p.category === 'Home Security' && p.name.toLowerCase() === item.name.toLowerCase())
+        (p.category === 'Home Security' && (p.name || '').toLowerCase() === (item.name || '').toLowerCase())
     );
 
     if (existing) {

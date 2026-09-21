@@ -512,13 +512,13 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       // Search by Order ID, customer name, phone, email, technician, address, items
       const matchQuery =
         !query ||
-        order.id.toLowerCase().includes(query) ||
-        order.customerName.toLowerCase().includes(query) ||
-        order.customerPhone.toLowerCase().includes(query) ||
-        (order.customerEmail && order.customerEmail.toLowerCase().includes(query)) ||
-        (order.technicianName && order.technicianName.toLowerCase().includes(query)) ||
-        (order.serviceAddress && order.serviceAddress.toLowerCase().includes(query)) ||
-        (order.itemSummary && order.itemSummary.toLowerCase().includes(query));
+        (order.id || '').toLowerCase().includes(query) ||
+        (order.customerName || '').toLowerCase().includes(query) ||
+        (order.customerPhone || '').toLowerCase().includes(query) ||
+        (order.customerEmail ? order.customerEmail.toLowerCase().includes(query) : false) ||
+        (order.technicianName ? order.technicianName.toLowerCase().includes(query) : false) ||
+        (order.serviceAddress ? order.serviceAddress.toLowerCase().includes(query) : false) ||
+        (order.itemSummary ? order.itemSummary.toLowerCase().includes(query) : false);
 
       return matchTab && matchCategory && matchTech && matchPaymentStatus && matchQuery;
     });
@@ -573,13 +573,13 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       const matchPaymentStatus = selectedPaymentStatusFilter === 'All' || targetInRaw.paymentStatus === selectedPaymentStatusFilter;
       const matchQuery =
         !query ||
-        targetInRaw.id.toLowerCase().includes(query) ||
-        targetInRaw.customerName.toLowerCase().includes(query) ||
-        targetInRaw.customerPhone.toLowerCase().includes(query) ||
-        (targetInRaw.customerEmail && targetInRaw.customerEmail.toLowerCase().includes(query)) ||
-        (targetInRaw.technicianName && targetInRaw.technicianName.toLowerCase().includes(query)) ||
-        (targetInRaw.serviceAddress && targetInRaw.serviceAddress.toLowerCase().includes(query)) ||
-        (targetInRaw.itemSummary && targetInRaw.itemSummary.toLowerCase().includes(query));
+        (targetInRaw.id || '').toLowerCase().includes(query) ||
+        (targetInRaw.customerName || '').toLowerCase().includes(query) ||
+        (targetInRaw.customerPhone || '').toLowerCase().includes(query) ||
+        (targetInRaw.customerEmail ? targetInRaw.customerEmail.toLowerCase().includes(query) : false) ||
+        (targetInRaw.technicianName ? targetInRaw.technicianName.toLowerCase().includes(query) : false) ||
+        (targetInRaw.serviceAddress ? targetInRaw.serviceAddress.toLowerCase().includes(query) : false) ||
+        (targetInRaw.itemSummary ? targetInRaw.itemSummary.toLowerCase().includes(query) : false);
 
       const allTabIncluded = !isDeleted && matchCategory && matchTech && matchPaymentStatus && matchQuery;
       console.log(`[Trace: ${TARGET_ORDER_ID}] All tab inclusion result: ${allTabIncluded} (isDeleted: ${isDeleted}, matchCategory: ${matchCategory}, matchTech: ${matchTech}, matchPayment: ${matchPaymentStatus}, matchQuery: ${matchQuery})`);
@@ -707,9 +707,10 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
       if (tech.isActive === false) return false;
       
       const techSpecs = tech.specialization || [];
-      if (techFilterMatchCategoryOnly && activeOrderForDetail.category) {
+      if (techFilterMatchCategoryOnly && activeOrderForDetail?.category) {
+        const orderCat = activeOrderForDetail.category.toLowerCase();
         const matchesCategory = techSpecs.some(
-          (spec) => spec.toLowerCase() === activeOrderForDetail.category.toLowerCase()
+          (spec) => (spec || '').toLowerCase() === orderCat
         );
         if (!matchesCategory) return false;
       }
@@ -718,7 +719,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
         const matchName = (tech.name || '').toLowerCase().includes(query);
         const matchPhone = (tech.phone || '').includes(query);
         const matchArea = (tech.serviceArea || '').toLowerCase().includes(query);
-        const matchSpec = techSpecs.some((s) => s.toLowerCase().includes(query));
+        const matchSpec = techSpecs.some((s) => (s || '').toLowerCase().includes(query));
         return matchName || matchPhone || matchArea || matchSpec;
       }
 
@@ -2029,9 +2030,10 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                   const isSelected = selectedTechId === tech.id;
                   const isCurrentAssigned = activeOrderForDetail.technicianId === tech.id;
                   const techSpecs = tech.specialization || [];
-                  const hasSkillMatch = techSpecs.some(
-                    (s) => s.toLowerCase() === (activeOrderForDetail.category || '').toLowerCase()
-                  );
+                  const activeCat = (activeOrderForDetail.category || '').toLowerCase();
+                  const hasSkillMatch = activeCat ? techSpecs.some(
+                    (s) => (s || '').toLowerCase() === activeCat
+                  ) : true;
 
                   return (
                     <div
@@ -2091,7 +2093,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                               <span
                                 key={sp}
                                 className={`text-[10px] px-1.5 py-0.2 rounded font-medium ${
-                                  sp.toLowerCase() === (activeOrderForDetail.category || '').toLowerCase()
+                                  activeCat && (sp || '').toLowerCase() === activeCat
                                     ? 'bg-blue-600 text-white font-bold'
                                     : 'bg-slate-100 text-slate-700 border border-slate-200'
                                 }`}

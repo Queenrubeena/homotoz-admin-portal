@@ -630,8 +630,8 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     };
   }, [isFirebaseConfigured]);
 
-  // 6. Admin Portal OrdersPage/AdminDataContext must load orders from this backend endpoint.
-  // Do NOT depend on client Firestore /orders listener for initial order list.
+  // 6. Admin Portal OrdersPage/AdminDataContext loads orders from the authoritative backend endpoint,
+  // with fallback to client Firestore if the network drops or backend is temporarily unreachable.
   const refreshOrders = useCallback(async () => {
     try {
       setIsOrdersLoading(true);
@@ -651,14 +651,33 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     } catch (err: any) {
       console.error('[AdminDataContext] Backend /api/admin/orders error:', err);
       const errMsg = err?.message || String(err);
+
+      // Resilient fallback: Query Firestore directly if backend API failed (e.g. network blip or Failed to fetch)
+      try {
+        console.log('[AdminDataContext] Attempting fallback to direct Firestore fetch...');
+        const fallbackOrders = await fetchOrdersFromFirestore();
+        if (fallbackOrders && fallbackOrders.length > 0) {
+          console.log(`[AdminDataContext] Fallback to direct Firestore succeeded with ${fallbackOrders.length} orders.`);
+          setOrders(fallbackOrders);
+          setOrdersListenerError(null);
+          return;
+        }
+      } catch (fsErr) {
+        console.warn('[AdminDataContext] Direct Firestore fallback notice:', fsErr);
+      }
+
       setOrdersListenerError(errMsg);
     } finally {
       setIsOrdersLoading(false);
     }
   }, []);
 
-  // 7. Refresh orders: immediately after portal login
+  // 7. Refresh orders: immediately after portal login or auth ready
   useEffect(() => {
+    // Avoid firing before auth initialization has finished
+    if (isAuthLoading && !isAuthReady) {
+      return;
+    }
     console.log('[AdminDataContext Orders Backend Init] Triggering backend orders fetch...');
     refreshOrders().catch(console.warn);
   }, [isAuthReady, isAuthLoading, firebaseUser, refreshOrders]);
@@ -1496,8 +1515,9 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         if (itemQuantity <= 0) continue;
 
         // Find matching product in catalog
+        const itemId = (item as any).id || item.productId;
         const matchedProduct = products.find(
-          (p) => p.id === item.id || p.productId === item.id || p.name.toLowerCase() === item.name.toLowerCase()
+          (p) => (itemId && (p.id === itemId || p.productId === itemId)) || ((p.name || '').toLowerCase() === (item.name || '').toLowerCase())
         );
 
         if (matchedProduct) {
@@ -2022,7 +2042,9 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     // Update customer totalSpent
     setCustomers((prev) =>
       prev.map((c) => {
-        if (c.phone === targetOrder.customerPhone || c.name.toLowerCase() === targetOrder.customerName.toLowerCase()) {
+        const matchesPhone = Boolean(c.phone && targetOrder.customerPhone && c.phone === targetOrder.customerPhone);
+        const matchesName = Boolean(c.name && targetOrder.customerName && c.name.toLowerCase() === targetOrder.customerName.toLowerCase());
+        if (matchesPhone || matchesName) {
           const updatedCust = { ...c, totalSpent: (c.totalSpent || 0) + params.amount };
           saveCustomerToFirestore(updatedCust).catch((e) => console.warn('Customer spent update deferred:', e));
           return updatedCust;
@@ -2229,7 +2251,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     // 1. Find customer record
     const customer = customers.find((c) => 
-      c.id.toLowerCase() === cleanLookup || 
+      ((c.id || '').toLowerCase() === cleanLookup) || 
       (c.uid && c.uid.toLowerCase() === cleanLookup) ||
       (c.phone && c.phone.toLowerCase() === cleanLookup) ||
       (c.name && c.name.toLowerCase() === cleanLookup)
@@ -2258,7 +2280,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       const matchOrderId = p.orderId && orderIdsSet.has(p.orderId);
       const matchPhone = p.customerPhone && (p.customerPhone.trim() === customerPhone.trim() || p.customerPhone.trim().toLowerCase() === cleanLookup);
       const matchName = p.customerName && (p.customerName.trim().toLowerCase() === customerName.trim().toLowerCase() || p.customerName.trim().toLowerCase() === cleanLookup);
-      const matchCustId = p.customerId && (p.customerId === customerId || p.customerId.toLowerCase() === cleanLookup);
+      const matchCustId = p.customerId && (p.customerId === customerId || (p.customerId || '').toLowerCase() === cleanLookup);
       return Boolean(matchOrderId || matchPhone || matchName || matchCustId);
     });
 
@@ -2599,8 +2621,9 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const getSupplierPayables = useCallback((): SupplierPayableSummary[] => {
     return suppliers.map((s) => {
-      const suppPurchases = purchases.filter((p) => p.supplierId === s.id || p.supplierName.toLowerCase() === s.name.toLowerCase());
-      const suppPayments = payments.filter((p) => p.supplierId === s.id || p.supplierName?.toLowerCase() === s.name.toLowerCase());
+      const sName = (s.name || '').toLowerCase();
+      const suppPurchases = purchases.filter((p) => p.supplierId === s.id || (p.supplierName && sName && p.supplierName.toLowerCase() === sName));
+      const suppPayments = payments.filter((p) => p.supplierId === s.id || (p.supplierName && sName && p.supplierName.toLowerCase() === sName));
 
       const totalPurchases = suppPurchases.reduce((sum, p) => sum + Number(p.grandTotal || 0), 0);
       
@@ -3380,7 +3403,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         if (qty <= 0) continue;
 
         const matchedProduct = products.find(
-          (p) => p.id === item.productId || p.productId === item.productId || p.name.toLowerCase() === item.productName.toLowerCase()
+          (p) => p.id === item.productId || p.productId === item.productId || ((p.name || '').toLowerCase() === (item.productName || '').toLowerCase())
         );
 
         if (matchedProduct) {

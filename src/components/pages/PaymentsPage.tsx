@@ -104,10 +104,10 @@ export const PaymentsPage: React.FC = () => {
       const matchMethod = selectedMethodFilter === 'All' || p.paymentMethod === selectedMethodFilter;
       const matchQuery =
         !query ||
-        p.id.toLowerCase().includes(query) ||
-        p.orderId.toLowerCase().includes(query) ||
-        p.customerName.toLowerCase().includes(query) ||
-        (p.transactionRef && p.transactionRef.toLowerCase().includes(query));
+        (p.id ? p.id.toLowerCase().includes(query) : false) ||
+        (p.orderId ? p.orderId.toLowerCase().includes(query) : false) ||
+        (p.customerName ? p.customerName.toLowerCase().includes(query) : false) ||
+        (p.transactionRef ? p.transactionRef.toLowerCase().includes(query) : false);
 
       return matchStatus && matchMethod && matchQuery;
     });

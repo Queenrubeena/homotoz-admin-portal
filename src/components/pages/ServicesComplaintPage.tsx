@@ -380,14 +380,14 @@ export const ServicesComplaintPage: React.FC = () => {
 
       const matchQuery =
         !query ||
-        s.serviceName.toLowerCase().includes(query) ||
-        s.id.toLowerCase().includes(query) ||
+        (s.serviceName ? s.serviceName.toLowerCase().includes(query) : false) ||
+        (s.id ? s.id.toLowerCase().includes(query) : false) ||
         (s.serviceId && s.serviceId.toLowerCase().includes(query)) ||
-        s.category.toLowerCase().includes(query) ||
+        (s.category ? s.category.toLowerCase().includes(query) : false) ||
         (s.brand && s.brand.toLowerCase().includes(query)) ||
         (s.variant && s.variant.toLowerCase().includes(query)) ||
-        s.unitType.toLowerCase().includes(query) ||
-        s.description.toLowerCase().includes(query);
+        (s.unitType ? s.unitType.toLowerCase().includes(query) : false) ||
+        (s.description ? s.description.toLowerCase().includes(query) : false);
 
       return matchCat && matchUnit && matchStatus && matchQuery;
     });

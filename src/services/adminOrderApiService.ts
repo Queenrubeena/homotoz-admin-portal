@@ -55,19 +55,10 @@ export const PRODUCTION_CLOUD_RUN_BACKEND_URL = 'https://homotoz-backend-3018902
 
 /**
  * Resolves the deployed Cloud Run backend URL.
- * Strictly enforces VITE_BACKEND_URL in production without falling back to window.location.origin.
+ * Strictly uses the production Cloud Run backend URL.
  */
 export function getCloudRunBackendUrl(): string {
-  const envUrl = ((import.meta as any)?.env?.VITE_BACKEND_URL as string | undefined)?.trim();
-  if (envUrl) {
-    return envUrl.replace(/\/$/, '');
-  }
-
-  // Same origin (browser window origin or relative) ensures requests route to the container Express backend directly
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    return window.location.origin.replace(/\/$/, '');
-  }
-  return '';
+  return PRODUCTION_CLOUD_RUN_BACKEND_URL;
 }
 
 /**
@@ -91,12 +82,23 @@ export async function getAdminBearerToken(): Promise<string | null> {
 }
 
 /**
- * Executes an authenticated request to the Cloud Run backend for order operations.
+ * Explicit set of admin mutation endpoints that must strictly route to the production Cloud Run backend.
+ */
+const ADMIN_MUTATION_ENDPOINTS = new Set([
+  '/api/admin/orders/status',
+  '/api/admin/orders/assign-technician',
+  '/api/admin/orders/payment',
+  '/api/admin/orders/delete',
+  '/api/admin/orders/bulk-delete'
+]);
+
+/**
+ * Executes an authenticated request for order operations.
+ * Admin mutation endpoints strictly call the production Cloud Run backend URL:
+ * https://homotoz-backend-301890257556.asia-southeast1.run.app
  */
 async function callOrderApi<T>(endpointPath: string, body?: Record<string, any>, method: 'POST' | 'GET' = 'POST'): Promise<T> {
-  const baseUrl = getCloudRunBackendUrl();
-  const fullUrl = `${baseUrl}${endpointPath.startsWith('/') ? endpointPath : '/' + endpointPath}`;
-  
+  const cleanPath = endpointPath.startsWith('/') ? endpointPath : '/' + endpointPath;
   const token = await getAdminBearerToken();
   const headers: Record<string, string> = {};
   
@@ -106,29 +108,63 @@ async function callOrderApi<T>(endpointPath: string, body?: Record<string, any>,
   
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
-  } else {
-    console.warn(`[AdminOrderApi] Calling ${fullUrl} without Bearer token (auth.currentUser is null).`);
   }
 
-  console.log(`[AdminOrderApi] Request Method: ${method}`);
-  console.log(`[AdminOrderApi] Request URL: ${fullUrl}`);
+  // Admin mutation endpoints strictly use the production Cloud Run backend URL (no ais-dev-* or ais-pre-* fallbacks).
+  const isMutation = ADMIN_MUTATION_ENDPOINTS.has(cleanPath);
+  const primaryUrl = isMutation
+    ? `${PRODUCTION_CLOUD_RUN_BACKEND_URL}${cleanPath}`
+    : (typeof window !== 'undefined' ? cleanPath : `${PRODUCTION_CLOUD_RUN_BACKEND_URL}${cleanPath}`);
+
+  console.log(`[AdminOrderApi] Request: ${method} ${primaryUrl}`);
   if (method === 'POST' && body) {
     console.log(`[AdminOrderApi] Request Payload:`, body);
   }
 
+  const fetchOptions: RequestInit = {
+    method,
+    headers
+  };
+  if (method === 'POST' && body) {
+    fetchOptions.body = JSON.stringify(body);
+  }
+
   let response: Response;
+  let activeUrl = primaryUrl;
+
   try {
-    const fetchOptions: RequestInit = {
-      method,
-      headers
-    };
-    if (method === 'POST' && body) {
-      fetchOptions.body = JSON.stringify(body);
+    response = await fetch(primaryUrl, fetchOptions);
+  } catch (fetchErr: any) {
+    console.warn(`[AdminOrderApi] Primary fetch to ${primaryUrl} failed (${fetchErr?.message || fetchErr}).`);
+
+    // If local/relative endpoint failed (e.g. TypeError: Failed to fetch), attempt fallback to production backend
+    if (primaryUrl !== `${PRODUCTION_CLOUD_RUN_BACKEND_URL}${cleanPath}`) {
+      activeUrl = `${PRODUCTION_CLOUD_RUN_BACKEND_URL}${cleanPath}`;
+      console.log(`[AdminOrderApi] Retrying request against production Cloud Run URL: ${activeUrl}`);
+      try {
+        response = await fetch(activeUrl, fetchOptions);
+      } catch (fallbackErr: any) {
+        console.error(`[AdminOrderApi] Fallback request to ${activeUrl} also failed:`, fallbackErr);
+        throw fallbackErr;
+      }
+    } else {
+      throw fetchErr;
     }
-    response = await fetch(fullUrl, fetchOptions);
-  } catch (networkErr: any) {
-    console.error(`[AdminOrderApi] Network error calling ${fullUrl}:`, networkErr);
-    throw new Error(`Cloud Run backend unreachable at ${fullUrl}: ${networkErr?.message || networkErr}`);
+  }
+
+  // If local server returned HTTP 500/502/503/504, try production backend fallback
+  if (!response.ok && response.status >= 500 && activeUrl !== `${PRODUCTION_CLOUD_RUN_BACKEND_URL}${cleanPath}`) {
+    console.warn(`[AdminOrderApi] Local backend returned HTTP ${response.status}. Attempting production backend fallback...`);
+    try {
+      const fallbackUrl = `${PRODUCTION_CLOUD_RUN_BACKEND_URL}${cleanPath}`;
+      const fallbackRes = await fetch(fallbackUrl, fetchOptions);
+      if (fallbackRes.ok) {
+        response = fallbackRes;
+        activeUrl = fallbackUrl;
+      }
+    } catch {
+      // Continue with original response
+    }
   }
 
   const responseText = await response.text();
@@ -139,18 +175,16 @@ async function callOrderApi<T>(endpointPath: string, body?: Record<string, any>,
     responseData = { raw: responseText };
   }
 
-  console.log(`[AdminOrderApi] Response URL: ${fullUrl}`);
-  console.log(`[AdminOrderApi] HTTP Status: ${response.status} ${response.statusText}`);
-  console.log(`[AdminOrderApi] Response Body:`, responseData);
+  console.log(`[AdminOrderApi] Response from ${activeUrl} [HTTP ${response.status}]:`, responseData);
 
   if (!response.ok) {
-    const errorMsg = responseData?.error || responseData?.message || `HTTP ${response.status} (${response.statusText || 'Error'}): Failed to execute admin order mutation at ${fullUrl}`;
-    console.error(`[AdminOrderApi] Mutation failed at ${fullUrl} [HTTP ${response.status}]:`, errorMsg);
+    const errorMsg = responseData?.error || responseData?.message || `HTTP ${response.status} (${response.statusText || 'Error'}): Failed at ${activeUrl}`;
+    console.error(`[AdminOrderApi] Mutation failed at ${activeUrl} [HTTP ${response.status}]:`, errorMsg);
     const err = new Error(errorMsg);
     (err as any).status = response.status;
     (err as any).code = responseData?.code || response.status;
     (err as any).permissionDenied = responseData?.permissionDenied || response.status === 403;
-    (err as any).apiUrl = fullUrl;
+    (err as any).apiUrl = activeUrl;
     (err as any).data = responseData;
     throw err;
   }
@@ -251,7 +285,19 @@ export interface FetchOrdersApiResponse {
  * Re-fetches orders from Cloud Run backend as an authoritative server-side source
  */
 export async function apiFetchOrders(): Promise<FetchOrdersApiResponse> {
-  const res = await callOrderApi<FetchOrdersApiResponse>('/api/admin/orders', undefined, 'GET');
+  let res: FetchOrdersApiResponse | null = null;
+  try {
+    res = await callOrderApi<FetchOrdersApiResponse>('/api/admin/orders', undefined, 'GET');
+  } catch (err: any) {
+    console.warn('[AdminOrderApi] Primary callOrderApi(/api/admin/orders) threw error, retrying directly:', err?.message || err);
+    try {
+      res = await callOrderApi<FetchOrdersApiResponse>(`${PRODUCTION_CLOUD_RUN_BACKEND_URL}/api/admin/orders`, undefined, 'GET');
+    } catch (err2: any) {
+      console.error('[AdminOrderApi] Direct production fallback also threw error:', err2?.message || err2);
+      throw err2;
+    }
+  }
+
   if (res && Array.isArray(res.orders)) {
     const rawOrders = res.orders;
     const orderIds = res.orderIds || rawOrders.map((o) => o.id || (o as any).orderId);

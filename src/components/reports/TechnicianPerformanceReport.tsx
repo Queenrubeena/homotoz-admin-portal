@@ -88,8 +88,8 @@ export const TechnicianPerformanceReport: React.FC = () => {
       }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matchesName = tech.name.toLowerCase().includes(q);
-        const matchesPhone = tech.phone.toLowerCase().includes(q);
+        const matchesName = (tech.name || '').toLowerCase().includes(q);
+        const matchesPhone = (tech.phone || '').toLowerCase().includes(q);
         const matchesSpec = (tech.specialization || []).join(' ').toLowerCase().includes(q);
         if (!matchesName && !matchesPhone && !matchesSpec) return false;
       }

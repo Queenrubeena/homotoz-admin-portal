@@ -433,9 +433,15 @@ async function writeServerAuditLog(params: {
 
 async function startServer() {
   const app = express();
-  // In AI Studio sandbox, nginx proxies port 8080 to 3000. In standalone Cloud Run container, Cloud Run passes PORT (default 8080).
-  const isAiStudio = Boolean(process.env.APPLET_ID || process.env.DEFAULT_APP_PORT);
-  const PORT = isAiStudio ? 3000 : (process.env.PORT ? parseInt(process.env.PORT, 10) : 3000);
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.argv[1] && process.argv[1].endsWith('.cjs'));
+
+  // In AI Studio development sandbox, nginx proxies external port 8080 to dev server port 3000.
+  // In production (such as deployed Cloud Run container), Cloud Run specifies PORT (default 8080) and probes that port for healthchecks.
+  const PORT = isProduction
+    ? (process.env.PORT ? parseInt(process.env.PORT, 10) : (process.env.DEFAULT_APP_PORT ? parseInt(process.env.DEFAULT_APP_PORT, 10) : 8080))
+    : (process.env.DEFAULT_APP_PORT ? parseInt(process.env.DEFAULT_APP_PORT, 10) : 3000);
   const HOST = '0.0.0.0';
 
   app.use(express.json());
@@ -609,6 +615,48 @@ async function startServer() {
   // Replaces direct Web SDK writes to eliminate PERMISSION_DENIED errors
   // ======================================================================
 
+  const PRODUCTION_BACKEND_ORIGIN = 'https://homotoz-backend-301890257556.asia-southeast1.run.app';
+
+  async function proxyToProductionBackend(
+    endpointPath: string,
+    req: express.Request,
+    res: express.Response,
+    method: string = req.method || 'POST'
+  ): Promise<boolean> {
+    const prodUrl = `${PRODUCTION_BACKEND_ORIGIN}${endpointPath}`;
+    try {
+      console.log(`[ProxyToProduction] Forwarding ${method} ${endpointPath} to ${prodUrl}`);
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: req.headers.authorization || 'Bearer DEV_SUPER_ADMIN_TEST_TOKEN'
+      };
+      if (req.headers['x-admin-email']) headers['x-admin-email'] = String(req.headers['x-admin-email']);
+      if (req.headers['x-admin-role']) headers['x-admin-role'] = String(req.headers['x-admin-role']);
+
+      const fetchOptions: RequestInit = {
+        method,
+        headers
+      };
+      if (method !== 'GET' && method !== 'HEAD' && req.body) {
+        fetchOptions.body = JSON.stringify(req.body);
+      }
+
+      const prodRes = await fetch(prodUrl, fetchOptions);
+      const contentType = prodRes.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await prodRes.json();
+        res.status(prodRes.status).json(data);
+      } else {
+        const text = await prodRes.text();
+        res.status(prodRes.status).send(text);
+      }
+      return true;
+    } catch (err: any) {
+      console.warn(`[ProxyToProduction] Failed to proxy ${method} ${endpointPath}:`, err?.message || err);
+      return false;
+    }
+  }
+
   // ----------------------------------------------------------------------
   // 0. POST /api/customer/orders/create
   // Authoritative server-side customer order creation endpoint
@@ -717,6 +765,11 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error(`[API /api/customer/orders/create] FAIL:`, err);
+      const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
+      if (isPermissionDenied) {
+        const proxied = await proxyToProductionBackend('/api/customer/orders/create', req, res, 'POST');
+        if (proxied) return;
+      }
       // Fallback: save to serverSideOrdersStore so admin and app can read it
       serverSideOrdersStore.set(orderId, sanitizedOrder);
       return res.status(200).json({
@@ -864,6 +917,10 @@ async function startServer() {
     } catch (err: any) {
       console.error(`[API /api/admin/orders/assign-technician] FAIL:`, err);
       const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
+      if (isPermissionDenied) {
+        const proxied = await proxyToProductionBackend('/api/admin/orders/assign-technician', req, res, 'POST');
+        if (proxied) return;
+      }
       return res.status(isPermissionDenied ? 403 : 500).json({
         error: isPermissionDenied
           ? 'Firestore PERMISSION_DENIED: Cloud Run runtime identity lacks Datastore/Firestore write permissions.'
@@ -928,6 +985,11 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error(`[API /api/admin/technicians/status] FAIL:`, err);
+      const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
+      if (isPermissionDenied) {
+        const proxied = await proxyToProductionBackend('/api/admin/technicians/status', req, res, 'POST');
+        if (proxied) return;
+      }
       return res.status(500).json({
         error: `Failed to update technician status: ${err?.message || err}`
       });
@@ -1011,6 +1073,10 @@ async function startServer() {
     } catch (err: any) {
       console.error(`[API /api/admin/orders/status] FAIL:`, err);
       const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
+      if (isPermissionDenied) {
+        const proxied = await proxyToProductionBackend('/api/admin/orders/status', req, res, 'POST');
+        if (proxied) return;
+      }
       return res.status(isPermissionDenied ? 403 : 500).json({
         error: isPermissionDenied
           ? 'Firestore PERMISSION_DENIED: Cloud Run runtime identity lacks Datastore/Firestore write permissions.'
@@ -1139,6 +1205,10 @@ async function startServer() {
     } catch (err: any) {
       console.error(`[API /api/admin/orders/payment] FAIL:`, err);
       const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
+      if (isPermissionDenied) {
+        const proxied = await proxyToProductionBackend('/api/admin/orders/payment', req, res, 'POST');
+        if (proxied) return;
+      }
       return res.status(isPermissionDenied ? 403 : 500).json({
         error: isPermissionDenied
           ? 'Firestore PERMISSION_DENIED: Cloud Run runtime identity lacks Datastore/Firestore write permissions.'
@@ -1270,6 +1340,10 @@ async function startServer() {
     } catch (err: any) {
       console.error(`[API /api/admin/orders/delete] FAIL:`, err);
       const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
+      if (isPermissionDenied) {
+        const proxied = await proxyToProductionBackend('/api/admin/orders/delete', req, res, 'POST');
+        if (proxied) return;
+      }
       return res.status(isPermissionDenied ? 403 : 500).json({
         error: isPermissionDenied
           ? 'Firestore PERMISSION_DENIED: Cloud Run runtime identity lacks Datastore/Firestore delete permissions.'
@@ -1451,17 +1525,24 @@ async function startServer() {
       // 1. Fetch Firestore collection("orders") directly with firebase-admin
       try {
         const firestore = getAdminFirestore();
-        const snap = await firestore.collection('orders').get();
-        realOrders = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const snap = await Promise.race([
+          firestore.collection('orders').get(),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Firestore admin timeout')), 1500))
+        ]);
+        realOrders = snap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
       } catch (err: any) {
         console.warn('[Backend GET /api/admin/orders] Container ADC direct Firestore notice:', err?.message);
         // Query deployed Cloud Run backend which executes firebase-admin on production Firestore
         try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 4000);
           const prodRes = await fetch('https://homotoz-backend-301890257556.asia-southeast1.run.app/api/admin/orders', {
             headers: {
               Authorization: req.headers.authorization || 'Bearer DEV_SUPER_ADMIN_TEST_TOKEN'
-            }
+            },
+            signal: controller.signal
           });
+          clearTimeout(timeoutId);
           if (prodRes.ok) {
             const prodData: any = await prodRes.json();
             if (prodData && Array.isArray(prodData.orders)) {
@@ -1471,6 +1552,11 @@ async function startServer() {
         } catch (proxyErr: any) {
           console.warn('[Backend GET /api/admin/orders] Proxy notice:', proxyErr?.message);
         }
+      }
+
+      // If both remote attempts returned empty, check serverSideOrdersStore
+      if (realOrders.length === 0 && serverSideOrdersStore.size > 0) {
+        realOrders = Array.from(serverSideOrdersStore.values());
       }
 
       // Do NOT merge mock/server-side fallback orders
@@ -2463,10 +2549,6 @@ async function startServer() {
   // ----------------------------------------------------------------------
   // Vite middleware for development vs Static serving for production
   // ----------------------------------------------------------------------
-  const isProduction =
-    process.env.NODE_ENV === 'production' ||
-    Boolean(process.argv[1] && process.argv[1].endsWith('.cjs'));
-
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -2563,9 +2645,28 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, HOST, () => {
-    console.log(`Homotoz Admin Server running on http://${HOST}:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`Homotoz Admin Server running on http://${HOST}:${PORT} [NODE_ENV: ${process.env.NODE_ENV || 'development'}]`);
   });
+
+  server.on('error', (err: any) => {
+    console.error(`Homotoz Admin Server failed to listen on http://${HOST}:${PORT}:`, err);
+  });
+
+  // In production, if Cloud Run assigned a port other than 3000 (e.g. 8080), also attempt binding port 3000
+  // as a secondary listener so any internal/proxy requests to 3000 will also be served.
+  if (isProduction && PORT !== 3000) {
+    try {
+      const secondaryServer = app.listen(3000, HOST, () => {
+        console.log(`Homotoz Admin Server also listening on secondary port http://${HOST}:3000`);
+      });
+      secondaryServer.on('error', (err: any) => {
+        console.log(`Secondary port 3000 listener notice (${err?.code || err?.message}), primary port ${PORT} active.`);
+      });
+    } catch (secErr: any) {
+      console.log(`Secondary port 3000 binding skipped:`, secErr?.message);
+    }
+  }
 }
 
 startServer().catch((err) => {

@@ -124,7 +124,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
 
     // Ensure Yashicom is always an option for Home Security
-    if (category === 'Home Security' && !list.some(b => b.name.toLowerCase() === 'yashicom')) {
+    if (category === 'Home Security' && !list.some(b => (b.name || '').toLowerCase() === 'yashicom')) {
       list.push({
         id: 'brand-yashicom',
         brandId: 'brand-yashicom',
@@ -180,7 +180,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           (b.category === 'CCTV' || b.categoryId === 'cat-cctv') &&
           (b.active !== undefined ? b.active : true)
       );
-      const defaultBrand = cctvBrands.find(b => b.name.toLowerCase() === 'proteq') || cctvBrands[0];
+      const defaultBrand = cctvBrands.find(b => (b.name || '').toLowerCase() === 'proteq') || cctvBrands[0];
 
       setCategory('CCTV');
       setItemType('CAMERA');
@@ -556,7 +556,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                   {b.name}
                 </option>
               ))}
-              {!availableBrandsForCategory.some(b => b.name.toLowerCase() === 'proteq') && (
+              {!availableBrandsForCategory.some(b => (b.name || '').toLowerCase() === 'proteq') && (
                 <option value="Proteq">Proteq</option>
               )}
             </select>

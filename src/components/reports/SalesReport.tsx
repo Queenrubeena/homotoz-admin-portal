@@ -36,7 +36,7 @@ export const SalesReport: React.FC = () => {
 
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
-        const matchesId = o.id.toLowerCase().includes(query);
+        const matchesId = (o.id || '').toLowerCase().includes(query);
         const matchesCustomer = (o.customerName || '').toLowerCase().includes(query);
         const matchesPhone = (o.customerPhone || '').toLowerCase().includes(query);
         const matchesSummary = (o.itemSummary || '').toLowerCase().includes(query);

@@ -87,8 +87,9 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({ onNavigateToPurcha
   // Calculate dynamic supplier ledger totals from actual purchases
   const suppliersWithCalculatedLedger = useMemo(() => {
     return suppliers.map((sup) => {
+      const supName = (sup.name || '').toLowerCase();
       const supPurchases = purchases.filter(
-        (p) => p.supplierId === sup.id || p.supplierId === sup.supplierId || p.supplierName.toLowerCase() === sup.name.toLowerCase()
+        (p) => p.supplierId === sup.id || p.supplierId === sup.supplierId || (supName && (p.supplierName || '').toLowerCase() === supName)
       );
 
       const computedPurchasesTotal = supPurchases.reduce((sum, p) => sum + Number(p.grandTotal || 0), 0);
@@ -112,9 +113,9 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({ onNavigateToPurcha
       const query = searchQuery.toLowerCase().trim();
       const matchesSearch =
         !query ||
-        sup.name.toLowerCase().includes(query) ||
+        (sup.name ? sup.name.toLowerCase().includes(query) : false) ||
         (sup.contactPerson || '').toLowerCase().includes(query) ||
-        sup.phone.toLowerCase().includes(query) ||
+        (sup.phone ? sup.phone.toLowerCase().includes(query) : false) ||
         (sup.gstin || '').toLowerCase().includes(query) ||
         (sup.email || '').toLowerCase().includes(query) ||
         (sup.address || '').toLowerCase().includes(query);
@@ -240,11 +241,12 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({ onNavigateToPurcha
   // Supplier purchase history list
   const viewingSupplierPurchases = useMemo(() => {
     if (!viewingSupplier) return [];
+    const viewingName = (viewingSupplier.name || '').toLowerCase();
     return purchases.filter(
       (p) =>
         p.supplierId === viewingSupplier.id ||
         p.supplierId === viewingSupplier.supplierId ||
-        p.supplierName.toLowerCase() === viewingSupplier.name.toLowerCase()
+        (viewingName && (p.supplierName || '').toLowerCase() === viewingName)
     );
   }, [viewingSupplier, purchases]);
 

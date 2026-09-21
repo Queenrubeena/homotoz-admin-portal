@@ -299,7 +299,7 @@ export async function deleteStaffUserFromFirestore(
   staffEmail: string,
   actorUser?: { email?: string; uid?: string }
 ): Promise<void> {
-  if (staffEmail.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) {
+  if ((staffEmail || '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) {
     throw new Error('The primary SUPER_ADMIN account cannot be deleted or revoked.');
   }
 

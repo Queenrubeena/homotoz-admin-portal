@@ -85,14 +85,15 @@ export const BrandManagementModal: React.FC<BrandManagementModalProps> = ({
       const matchCat =
         selectedTab === 'All' ||
         b.category === selectedTab ||
-        b.categoryId === `cat-${selectedTab.toLowerCase().replace(/\s+/g, '')}` ||
-        b.categoryIds?.includes(`cat-${selectedTab.toLowerCase().replace(/\s+/g, '')}`);
+        (selectedTab ? b.categoryId === `cat-${selectedTab.toLowerCase().replace(/\s+/g, '')}` : false) ||
+        (selectedTab ? b.categoryIds?.includes(`cat-${selectedTab.toLowerCase().replace(/\s+/g, '')}`) : false);
 
+      const q = (searchQuery || '').trim().toLowerCase();
       const matchQuery =
-        !searchQuery.trim() ||
-        b.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.brandId.toLowerCase().includes(searchQuery.toLowerCase());
+        !q ||
+        (b.name ? b.name.toLowerCase().includes(q) : false) ||
+        (b.category ? b.category.toLowerCase().includes(q) : false) ||
+        (b.brandId ? b.brandId.toLowerCase().includes(q) : false);
 
       return matchCat && matchQuery;
     });
@@ -100,10 +101,11 @@ export const BrandManagementModal: React.FC<BrandManagementModalProps> = ({
 
   // Compute product count per brand
   const getProductCountForBrand = (brand: Brand) => {
+    const bName = (brand?.name || '').trim().toLowerCase();
     return products.filter(
       (p) =>
-        p.brandId === brand.brandId ||
-        (p.brand && p.brand.trim().toLowerCase() === brand.name.trim().toLowerCase())
+        (brand?.brandId && p.brandId === brand.brandId) ||
+        (bName && p.brand && p.brand.trim().toLowerCase() === bName)
     ).length;
   };
 
@@ -147,6 +149,7 @@ export const BrandManagementModal: React.FC<BrandManagementModalProps> = ({
     const isDuplicate = brands.some(
       (b) =>
         b.brandId !== editingBrandId &&
+        b.name &&
         b.name.trim().toLowerCase() === cleanName.toLowerCase() &&
         b.category === brandCategory
     );

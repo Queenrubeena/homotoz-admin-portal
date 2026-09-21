@@ -277,8 +277,8 @@ export const StaffManagementPage: React.FC = () => {
       const search = searchQuery.toLowerCase().trim();
       const matchesSearch = 
         !search ||
-        u.displayName.toLowerCase().includes(search) ||
-        u.email.toLowerCase().includes(search) ||
+        (u.displayName || '').toLowerCase().includes(search) ||
+        (u.email || '').toLowerCase().includes(search) ||
         (u.phone && u.phone.includes(search));
 
       // Role Filter
@@ -521,7 +521,7 @@ export const StaffManagementPage: React.FC = () => {
 
   // Toggle Active / Inactive Status
   const handleToggleStatus = async (user: AdminUserRecord) => {
-    if (user.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) {
+    if ((user.email || '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) {
       return;
     }
     const nextStatus = user.status === 'active' ? 'inactive' : 'active';
@@ -793,7 +793,7 @@ export const StaffManagementPage: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 {filteredUsers.map((user) => {
-                  const isPrimarySuper = user.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+                  const isPrimarySuper = (user.email || '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
                   const roleDef = ROLE_OPTIONS.find((r) => r.role === user.role) || {
                     label: user.role,
                     badgeColor: 'bg-slate-800 text-slate-300 border-slate-700'
@@ -1123,7 +1123,7 @@ export const StaffManagementPage: React.FC = () => {
                       </label>
                       <input
                         type="email"
-                        disabled={editingUser?.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()}
+                        disabled={(editingUser?.email || '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()}
                         placeholder="e.g. support@homotoz.com"
                         value={formData.email}
                         onChange={(e) => {
@@ -1159,7 +1159,7 @@ export const StaffManagementPage: React.FC = () => {
                         Account Status <span className="text-rose-400 font-bold">*</span>
                       </label>
                       <select
-                        disabled={editingUser?.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()}
+                        disabled={(editingUser?.email || '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()}
                         value={formData.status}
                         onChange={(e) => setFormData({ ...formData, status: e.target.value as 'active' | 'inactive' })}
                         className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-rose-500 transition-colors disabled:opacity-60"

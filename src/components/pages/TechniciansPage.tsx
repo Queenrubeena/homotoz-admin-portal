@@ -261,7 +261,7 @@ export const TechniciansPage: React.FC = () => {
       // Specialization Filter
       const matchSpec =
         selectedSpecFilter === 'All' ||
-        t.specialization?.some((s) => s.toLowerCase() === selectedSpecFilter.toLowerCase());
+        t.specialization?.some((s) => (s || '').toLowerCase() === selectedSpecFilter.toLowerCase());
 
       // Service Area Filter
       const matchArea =
@@ -277,13 +277,13 @@ export const TechniciansPage: React.FC = () => {
       // Search Query
       const matchQuery =
         !query ||
-        t.name.toLowerCase().includes(query) ||
-        t.phone.toLowerCase().includes(query) ||
-        t.id.toLowerCase().includes(query) ||
+        (t.name ? t.name.toLowerCase().includes(query) : false) ||
+        (t.phone ? t.phone.toLowerCase().includes(query) : false) ||
+        (t.id ? t.id.toLowerCase().includes(query) : false) ||
         (t.email && t.email.toLowerCase().includes(query)) ||
         (t.serviceArea && t.serviceArea.toLowerCase().includes(query)) ||
         (t.currentLocation && t.currentLocation.toLowerCase().includes(query)) ||
-        t.specialization?.some((s) => s.toLowerCase().includes(query));
+        t.specialization?.some((s) => (s || '').toLowerCase().includes(query));
 
       return matchStatus && matchSpec && matchArea && matchAvailability && matchQuery;
     });
@@ -299,9 +299,10 @@ export const TechniciansPage: React.FC = () => {
 
   // Helper to find currently assigned active order for a technician
   const getAssignedActiveOrder = (tech: Technician): Order | undefined => {
+    const techLowerName = (tech.name || '').toLowerCase();
     return orders.find(
       (o) =>
-        (o.technicianId === tech.id || o.technicianName?.toLowerCase() === tech.name.toLowerCase()) &&
+        (o.technicianId === tech.id || (techLowerName && o.technicianName?.toLowerCase() === techLowerName)) &&
         o.status !== 'Completed' &&
         o.status !== 'Cancelled'
     );
