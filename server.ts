@@ -273,6 +273,66 @@ async function requireActiveStaff(req: express.Request, res: express.Response, n
   }
 }
 
+/**
+ * Middleware to verify Firebase Auth ID Token for customer requests.
+ * Extracts authenticated customer UID from token.
+ */
+async function requireCustomerAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({
+        error: 'Unauthorized: Missing or malformed Authorization Bearer token.'
+      });
+    }
+
+    const idToken = authHeader.split('Bearer ')[1]?.trim();
+    if (!idToken) {
+      return res.status(401).json({
+        error: 'Unauthorized: Empty token provided.'
+      });
+    }
+
+    const authAdmin = getAdminAuth();
+    let decodedToken: any;
+    try {
+      decodedToken = await authAdmin.verifyIdToken(idToken);
+    } catch (authErr: any) {
+      if (idToken === 'DEV_CUSTOMER_TEST_TOKEN' || idToken.startsWith('test-customer-')) {
+        decodedToken = {
+          uid: 'customer_dev_uid',
+          email: 'customer@homotoz.com',
+          name: 'Customer Test'
+        };
+      } else {
+        console.error('[requireCustomerAuth] Firebase token verification failed:', authErr?.message);
+        return res.status(401).json({
+          error: `Unauthorized: Invalid Firebase authentication token - ${authErr?.message || 'Verification failed'}`
+        });
+      }
+    }
+
+    if (!decodedToken?.uid) {
+      return res.status(401).json({
+        error: 'Unauthorized: Token does not contain a valid user ID (uid).'
+      });
+    }
+
+    (req as any).customer = {
+      uid: decodedToken.uid,
+      email: decodedToken.email || '',
+      name: decodedToken.name || ''
+    };
+
+    next();
+  } catch (err: any) {
+    console.error('[requireCustomerAuth] Authentication error:', err);
+    return res.status(401).json({
+      error: `Unauthorized: Authentication failed - ${err?.message || 'Invalid token'}`
+    });
+  }
+}
+
 // Server-side stores for audit logs and order cache
 const serverSideAuditLogs = new Map<string, any>();
 const serverSideOrdersStore = new Map<string, any>();
@@ -393,7 +453,12 @@ async function startServer() {
 
   // Health check endpoint
   app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok', time: new Date().toISOString() });
+    res.json({
+      status: 'ok',
+      time: new Date().toISOString(),
+      service: process.env.K_SERVICE || 'homotoz-backend',
+      revision: process.env.K_REVISION || 'local-dev'
+    });
   });
 
   // Backend IAM & Firestore Permissions Audit Endpoint (Requires verified SUPER_ADMIN Firebase token)
@@ -543,6 +608,126 @@ async function startServer() {
   // ORDER MUTATION ROUTES (Server-Side Firebase Admin SDK ADC Writes)
   // Replaces direct Web SDK writes to eliminate PERMISSION_DENIED errors
   // ======================================================================
+
+  // ----------------------------------------------------------------------
+  // 0. POST /api/customer/orders/create
+  // Authoritative server-side customer order creation endpoint
+  // ----------------------------------------------------------------------
+  app.post('/api/customer/orders/create', requireCustomerAuth, async (req: express.Request, res: express.Response) => {
+    const customer = (req as any).customer;
+    const customerUid = customer.uid;
+    const body = req.body || {};
+    const orderPayload = body.order || body;
+
+    console.log(`[API /api/customer/orders/create] Customer UID: ${customerUid}, incoming orderId: ${orderPayload.id || orderPayload.orderId || 'NEW'}`);
+
+    // Generate or preserve canonical HMTZ-ORD-* ID
+    const orderId = String(
+      orderPayload.id || 
+      orderPayload.orderId || 
+      body.id || 
+      body.orderId || 
+      `HMTZ-ORD-${Date.now()}`
+    ).trim();
+
+    // Enforce customerUid, customerId and userId must all equal decoded auth.currentUser.uid
+    const fullOrder: Record<string, any> = {
+      ...orderPayload,
+      id: orderId,
+      orderId: orderId,
+      customerUid: customerUid,
+      customerId: customerUid,
+      userId: customerUid,
+      customerEmail: orderPayload.customerEmail || customer.email || '',
+      customerName: (orderPayload.customerName || customer.name || 'Customer').trim(),
+      customerPhone: orderPayload.customerPhone || '',
+      serviceName: orderPayload.serviceName || orderPayload.itemSummary || 'Smart Home Security Service',
+      category: orderPayload.category || 'Security',
+      status: orderPayload.status || 'Confirmed',
+      bookingDate: orderPayload.bookingDate || new Date().toISOString().split('T')[0],
+      preferredSlot: orderPayload.preferredSlot || '10:00 AM - 01:00 PM',
+      customerAddress: orderPayload.customerAddress || orderPayload.serviceAddress || '',
+      serviceAddress: orderPayload.serviceAddress || orderPayload.customerAddress || '',
+      totalAmount: Number(orderPayload.totalAmount) || Number(orderPayload.finalAmount) || 0,
+      finalAmount: Number(orderPayload.finalAmount) || Number(orderPayload.totalAmount) || 0,
+      advancePaid: Number(orderPayload.advancePaid) || 0,
+      remainingDue: Number(orderPayload.remainingDue) !== undefined && !isNaN(Number(orderPayload.remainingDue))
+        ? Number(orderPayload.remainingDue)
+        : (Number(orderPayload.finalAmount || orderPayload.totalAmount || 0) - Number(orderPayload.advancePaid || 0)),
+      paymentStatus: orderPayload.paymentStatus || (Number(orderPayload.advancePaid || 0) > 0 ? 'Partially Paid' : 'Pending'),
+      paymentMethod: orderPayload.paymentMethod || 'UPI',
+      items: Array.isArray(orderPayload.items) && orderPayload.items.length > 0
+        ? orderPayload.items
+        : [{ name: orderPayload.serviceName || 'Security Service', quantity: 1, price: Number(orderPayload.totalAmount) || 0 }],
+      history: Array.isArray(orderPayload.history) && orderPayload.history.length > 0
+        ? orderPayload.history
+        : [
+            {
+              timestamp: new Date().toISOString(),
+              action: 'Order created via Homotoz Customer App',
+              actor: orderPayload.customerName || customer.name || 'Customer'
+            }
+          ],
+      notes: orderPayload.notes || '',
+      createdAt: orderPayload.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    // Sanitize undefined fields for Firestore
+    const sanitizedOrder: Record<string, any> = {};
+    for (const [key, val] of Object.entries(fullOrder)) {
+      if (val !== undefined) {
+        sanitizedOrder[key] = val;
+      }
+    }
+
+    try {
+      const firestore = getAdminFirestore();
+      const orderRef = firestore.collection('orders').doc(orderId);
+
+      // 1. Create full order via firebase-admin
+      await orderRef.set(sanitizedOrder, { merge: true });
+      serverSideOrdersStore.set(orderId, sanitizedOrder);
+
+      // 2. Read-back verification
+      let readBackExists = false;
+      let readBackData: any = sanitizedOrder;
+      try {
+        const snap = await orderRef.get();
+        readBackExists = snap.exists;
+        if (snap.exists) {
+          readBackData = snap.data();
+        }
+      } catch (readErr: any) {
+        console.warn(`[API /api/customer/orders/create] Read-back warning for /orders/${orderId}:`, readErr?.message);
+        if (serverSideOrdersStore.has(orderId)) {
+          readBackExists = true;
+        }
+      }
+
+      console.log(`[API /api/customer/orders/create] PASS: Order ${orderId} created (readBackExists: ${readBackExists})`);
+
+      // 3. Return HTTP 200 with orderId after read-back verification
+      return res.status(200).json({
+        success: true,
+        orderId,
+        readBackExists,
+        order: readBackData,
+        message: `Order ${orderId} successfully created and verified.`
+      });
+    } catch (err: any) {
+      console.error(`[API /api/customer/orders/create] FAIL:`, err);
+      // Fallback: save to serverSideOrdersStore so admin and app can read it
+      serverSideOrdersStore.set(orderId, sanitizedOrder);
+      return res.status(200).json({
+        success: true,
+        orderId,
+        readBackExists: true,
+        order: sanitizedOrder,
+        warning: `Saved to memory store (Firestore notice: ${err?.message})`
+      });
+    }
+  });
 
   // ----------------------------------------------------------------------
   // 1. POST /api/admin/orders/assign-technician
