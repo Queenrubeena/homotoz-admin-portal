@@ -253,8 +253,24 @@ export type OrderStatus =
 export interface OrderItem {
   type?: 'Product' | 'Service' | string;
   itemId?: string;
+  productId?: string;
   title?: string;
   name?: string;
+  itemName?: string;
+  productName?: string;
+  description?: string;
+  serviceName?: string;
+  accessoryName?: string;
+  variantName?: string;
+  brand?: string;
+  brandName?: string;
+  model?: string;
+  variant?: string;
+  modelVariant?: string;
+  modelNumber?: string;
+  resolution?: string;
+  category?: string;
+  categoryType?: string;
   quantity: number;
   unitPrice?: number;
   price?: number;

@@ -829,6 +829,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     imageFile?: File | Blob,
     onProgress?: (step: 'compressing' | 'uploading_image' | 'upload_complete' | 'saving_firestore' | 'success') => void
   ): Promise<Product | null> => {
+    const existingP = products.find(p => p.id === id || p.productId === id);
     let finalImageUrl = updates.imageUrl;
     if (imageFile) {
       try {
@@ -845,6 +846,15 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
             }
           }
         );
+        // Replace old image safely in Firebase Storage when updated
+        if (existingP?.imageUrl && existingP.imageUrl !== finalImageUrl && existingP.imageUrl.includes('firebasestorage.googleapis.com')) {
+          try {
+            await deleteImageFromFirebaseStorage(existingP.imageUrl);
+            console.log('[HOMOTOZ Storage] Safely cleaned up replaced product image:', existingP.imageUrl);
+          } catch (delErr) {
+            console.warn('[HOMOTOZ Storage] Safe notice deleting replaced image:', delErr);
+          }
+        }
       } catch (uploadErr: any) {
         console.error('[HOMOTOZ UpdateProduct Storage Upload Error]:', uploadErr);
         throw uploadErr;

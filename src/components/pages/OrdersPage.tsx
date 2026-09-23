@@ -66,6 +66,92 @@ export const isTestOrTrialOrder = (order: Order): boolean => {
   return false;
 };
 
+export interface OrderItemSecondaryDetail {
+  label: string;
+  value: string;
+}
+
+/**
+ * Safely resolves the best available human-readable item/part name from existing item aliases.
+ * Aliases supported: name, itemName, productName, title, description, serviceName, accessoryName, variantName.
+ * Never returns mock text; falls back to 'Item details unavailable' if no name is found.
+ */
+export const getOrderItemDisplayName = (item: any): string => {
+  if (!item || typeof item !== 'object') {
+    return 'Item details unavailable';
+  }
+
+  const candidateAliases = [
+    item.productName,
+    item.itemName,
+    item.name,
+    item.title,
+    item.serviceName,
+    item.accessoryName,
+    item.variantName,
+    item.description
+  ];
+
+  let fallbackGeneric = '';
+  for (const alias of candidateAliases) {
+    if (alias !== undefined && alias !== null) {
+      const trimmed = String(alias).trim();
+      if (trimmed && trimmed !== 'undefined' && trimmed !== 'null') {
+        if (trimmed === 'Service Item' || trimmed === 'Item') {
+          if (!fallbackGeneric) fallbackGeneric = trimmed;
+          continue;
+        }
+        return trimmed;
+      }
+    }
+  }
+
+  return fallbackGeneric || 'Item details unavailable';
+};
+
+/**
+ * Extracts secondary item details (brand, model/variant, resolution, category/type)
+ * to display beneath the primary item name.
+ */
+export const getOrderItemSecondaryDetails = (item: any): OrderItemSecondaryDetail[] => {
+  if (!item || typeof item !== 'object') return [];
+
+  const details: OrderItemSecondaryDetail[] = [];
+  const primaryName = getOrderItemDisplayName(item);
+
+  // 1. Brand
+  const brand = String(item.brand || item.brandName || '').trim();
+  if (brand && brand !== 'undefined' && brand !== 'null' && brand !== primaryName) {
+    details.push({ label: 'Brand', value: brand });
+  }
+
+  // 2. Model / Variant
+  const modelVariant = String(item.model || item.variant || item.modelVariant || item.modelNumber || '').trim();
+  if (modelVariant && modelVariant !== 'undefined' && modelVariant !== 'null' && modelVariant !== primaryName) {
+    details.push({ label: 'Model/Variant', value: modelVariant });
+  } else if (item.variantName && String(item.variantName).trim() && String(item.variantName).trim() !== primaryName) {
+    details.push({ label: 'Variant', value: String(item.variantName).trim() });
+  }
+
+  // 3. Resolution
+  const resolution = String(item.resolution || '').trim();
+  if (resolution && resolution !== 'undefined' && resolution !== 'null' && resolution !== primaryName) {
+    details.push({ label: 'Resolution', value: resolution });
+  }
+
+  // 4. Category / Type
+  const categoryType = String(
+    item.category ||
+    item.categoryType ||
+    (item.type && item.type !== 'Product' && item.type !== 'Service' ? item.type : '')
+  ).trim();
+  if (categoryType && categoryType !== 'undefined' && categoryType !== 'null' && categoryType !== primaryName) {
+    details.push({ label: 'Category/Type', value: categoryType });
+  }
+
+  return details;
+};
+
 interface OrdersPageProps {
   isCreateModalOpenFromOutside?: boolean;
   onCloseCreateModalOutside?: () => void;
@@ -1424,8 +1510,19 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                         </span>
                       </td>
                       <td className="px-3.5 py-3.5 max-w-xs">
-                        <div className="truncate font-medium text-slate-800" title={order.itemSummary}>
-                          {order.itemSummary}
+                        <div
+                          className="truncate font-medium text-slate-800"
+                          title={
+                            order.itemSummary ||
+                            (order.items && order.items.length > 0
+                              ? order.items.map((i: any) => `${i.quantity || 1}x ${getOrderItemDisplayName(i)}`).join(', ')
+                              : order.serviceName || 'Service Order')
+                          }
+                        >
+                          {order.itemSummary ||
+                            (order.items && order.items.length > 0
+                              ? order.items.map((i: any) => `${i.quantity || 1}x ${getOrderItemDisplayName(i)}`).join(', ')
+                              : order.serviceName || 'Service Order')}
                         </div>
                         <div className="text-[10px] text-slate-400">{order.preferredSlot}</div>
                       </td>
@@ -1733,27 +1830,50 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {(activeOrderForDetail.items || []).map((item, idx) => (
-                          <tr key={idx}>
-                            <td className="py-2.5">
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                  item.type === 'Product'
-                                    ? 'bg-blue-50 text-blue-700'
-                                    : 'bg-emerald-50 text-emerald-700'
-                                }`}
-                              >
-                                {item.type}
-                              </span>
-                            </td>
-                            <td className="py-2.5 font-medium text-slate-800">{item.title}</td>
-                            <td className="py-2.5 text-center text-slate-600">{item.quantity}</td>
-                            <td className="py-2.5 text-right font-mono">₹{Number(item.unitPrice ?? item.price ?? 0).toLocaleString('en-IN')}</td>
-                            <td className="py-2.5 text-right font-bold text-slate-900 font-mono">
-                              ₹{Number(item.totalPrice ?? ((item.unitPrice ?? item.price ?? 0) * (item.quantity ?? 1))).toLocaleString('en-IN')}
-                            </td>
-                          </tr>
-                        ))}
+                        {(activeOrderForDetail.items || []).map((item, idx) => {
+                          const displayName = getOrderItemDisplayName(item);
+                          const secondaryDetails = getOrderItemSecondaryDetails(item);
+                          const resolvedType = item.type || (item.serviceName ? 'Service' : 'Product');
+
+                          return (
+                            <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
+                              <td className="py-2.5 align-top">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                    resolvedType === 'Product'
+                                      ? 'bg-blue-50 text-blue-700 border border-blue-100'
+                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                                  }`}
+                                >
+                                  {resolvedType}
+                                </span>
+                              </td>
+                              <td className="py-2.5 align-top">
+                                <div className="font-semibold text-slate-800 text-xs sm:text-sm">
+                                  {displayName}
+                                </div>
+                                {secondaryDetails.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
+                                    {secondaryDetails.map((sec, sIdx) => (
+                                      <span
+                                        key={sIdx}
+                                        className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200/60 font-medium"
+                                      >
+                                        <span className="text-slate-400 mr-1">{sec.label}:</span>
+                                        <span className="text-slate-700 font-semibold">{sec.value}</span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 text-center text-slate-600 align-top">{item.quantity}</td>
+                              <td className="py-2.5 text-right font-mono align-top">₹{Number(item.unitPrice ?? item.price ?? 0).toLocaleString('en-IN')}</td>
+                              <td className="py-2.5 text-right font-bold text-slate-900 font-mono align-top">
+                                ₹{Number(item.totalPrice ?? ((item.unitPrice ?? item.price ?? 0) * (item.quantity ?? 1))).toLocaleString('en-IN')}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
 

@@ -103,19 +103,37 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
   const [lastOrdersListenerTime, setLastOrdersListenerTime] = useState<string>('');
   const [ordersSnapshotCounter, setOrdersSnapshotCounter] = useState<number>(0);
 
-  // Helpers for stage tracking and visual status mapping
+  // Helpers for stage tracking and visual status mapping (Strict Priority: Terminal -> Completed -> Active)
   const getOrderStage = (order: Order) => {
+    // 1. Cancelled/Refunded terminal first
+    if (order.status === 'Cancelled') return 0;
+    // 2. Completed / Installation Completed => INSTALLATION_COMPLETED (Stage 4)
+    // Server status "Completed" takes absolute precedence over old cached stage/orderStatus
     if (order.status === 'Completed') return 4;
+    // 3. Active stages: In Progress => Stage 3
     if (order.status === 'In Progress') return 3;
-    if (order.status === 'Technician Assigned' || (order.status as string) === 'Dispatched' || order.technicianId) return 2;
+    // 4. Technician Assigned => Stage 2 (only if status is assigned or technician is assigned)
+    if (order.status === 'Technician Assigned' || (order.status as string) === 'Dispatched' || Boolean(order.technicianId)) return 2;
+    // 5. Booking Received => Stage 1
     return 1;
   };
 
   const getOrderStatusDisplay = (order: Order) => {
-    if (order.status === 'Completed') return { label: 'Completed', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
-    if (order.status === 'In Progress') return { label: 'In Progress', color: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' };
-    if (order.status === 'Cancelled') return { label: 'Cancelled', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40' };
-    if (order.technicianId || order.status === 'Technician Assigned' || (order.status as string) === 'Dispatched') return { label: 'Technician Assigned', color: 'bg-blue-500/20 text-blue-300 border-blue-500/40' };
+    // 1. Cancelled/Refunded terminal first
+    if (order.status === 'Cancelled') {
+      return { label: 'Cancelled', color: 'bg-rose-500/20 text-rose-300 border-rose-500/40' };
+    }
+    // 2. Completed / Installation Completed => INSTALLATION_COMPLETED
+    if (order.status === 'Completed') {
+      return { label: 'Completed', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
+    }
+    // 3. Active stages
+    if (order.status === 'In Progress') {
+      return { label: 'In Progress', color: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' };
+    }
+    if (order.status === 'Technician Assigned' || (order.status as string) === 'Dispatched' || Boolean(order.technicianId)) {
+      return { label: 'Technician Assigned', color: 'bg-blue-500/20 text-blue-300 border-blue-500/40' };
+    }
     return { label: 'Booking Received', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
   };
 
@@ -132,15 +150,19 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
   const activeOrders = useMemo(() => visibleCustomerOrders.filter((o) => o.status !== 'Completed' && o.status !== 'Cancelled'), [visibleCustomerOrders]);
   const completedOrders = useMemo(() => visibleCustomerOrders.filter((o) => o.status === 'Completed'), [visibleCustomerOrders]);
 
+  // Seed liveOrders from context only once on mount when empty, ensuring Firestore snapshot remains single source of truth
   useEffect(() => {
-    if (orders && orders.length > 0) {
+    if (orders && orders.length > 0 && liveOrders.length === 0) {
       setLiveOrders(orders);
     }
-  }, [orders]);
+  }, [orders, liveOrders.length]);
 
+  // Requirement 1 & 2: Primary realtime Firestore collection listener on /orders
+  // Every snapshot must REPLACE previous Order state, not merge with stale cached values.
   useEffect(() => {
     const unsub = subscribeToOrders(
       (items) => {
+        // Complete replacement: current Firestore documents are the ONLY source of truth
         setLiveOrders(items || []);
         setLastOrdersListenerTime(new Date().toLocaleTimeString());
         setOrdersSnapshotCounter((c) => c + 1);
@@ -152,7 +174,37 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     return () => unsub();
   }, []);
 
-  // Keep selected order for detail in sync when liveOrders update
+  // Requirement 1, 2, 7: Real-time direct snapshot listener on /orders/{orderId} for TrackOrderScreen / OrderDetailsScreen
+  // The current Firestore document is the ONLY source of truth. Every snapshot REPLACES previous Order state.
+  useEffect(() => {
+    if (!selectedOrderForDetail?.id) return;
+    const orderDocId = selectedOrderForDetail.id;
+    const docRef = doc(db, 'orders', orderDocId);
+    const unsub = onSnapshot(
+      docRef,
+      (docSnap) => {
+        if (!docSnap.exists()) return;
+        const freshOrder = normalizeOrderFromFirestore(docSnap.data(), docSnap.id);
+        // Direct document snapshot REPLACES state without merging stale cached values
+        setSelectedOrderForDetail(freshOrder);
+        setLiveOrders((prev) => {
+          const index = prev.findIndex((o) => o.id === freshOrder.id);
+          if (index >= 0) {
+            const next = [...prev];
+            next[index] = freshOrder;
+            return next;
+          }
+          return [freshOrder, ...prev];
+        });
+      },
+      (err) => {
+        console.warn(`[TrackOrderScreen] /orders/${orderDocId} direct snapshot notice:`, err?.message || err);
+      }
+    );
+    return () => unsub();
+  }, [selectedOrderForDetail?.id]);
+
+  // Keep selected order for detail in sync when collection-level liveOrders update
   useEffect(() => {
     if (selectedOrderForDetail) {
       const fresh = liveOrders.find((o) => o.id === selectedOrderForDetail.id);
@@ -2776,7 +2828,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                       const currentStage = getOrderStage(selectedOrderForDetail);
                       const stages = [
                         { stage: 1, label: 'Booking Received', desc: 'Order confirmed' },
-                        { stage: 2, label: 'Tech Assigned', desc: selectedOrderForDetail.technicianName || 'Assigned' },
+                        { stage: 2, label: 'Tech Assigned', desc: selectedOrderForDetail.technicianId && selectedOrderForDetail.technicianName ? selectedOrderForDetail.technicianName : (currentStage >= 4 ? 'Verified & Completed' : 'Pending Assignment') },
                         { stage: 3, label: 'In Progress', desc: 'Work underway' },
                         { stage: 4, label: 'Completed', desc: 'Work finished' }
                       ];

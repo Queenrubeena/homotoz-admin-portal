@@ -581,27 +581,223 @@ export function normalizeOrderFromFirestore(docData: any, docId: string): Order 
   }));
 
   const rawItems = Array.isArray(docData?.items) ? docData.items : [];
-  const normalizedItems = rawItems.map((item: any) => ({
-    name: String(item?.name || 'Service Item'),
-    quantity: Number(item?.quantity || 1),
-    price: Number(item?.price || 0)
-  }));
+  const normalizedItems = rawItems.map((item: any) => {
+    if (!item || typeof item !== 'object') {
+      return {
+        name: 'Item details unavailable',
+        quantity: 1,
+        unitPrice: 0,
+        price: 0,
+        totalPrice: 0
+      };
+    }
+
+    // Support existing item field aliases safely:
+    // name, itemName, productName, title, description, serviceName, accessoryName, variantName
+    const candidates = [
+      item.productName,
+      item.itemName,
+      item.name,
+      item.title,
+      item.serviceName,
+      item.accessoryName,
+      item.variantName,
+      item.description
+    ];
+
+    let resolvedName = '';
+    for (const cand of candidates) {
+      if (cand !== undefined && cand !== null) {
+        const trimmed = String(cand).trim();
+        if (trimmed && trimmed !== 'undefined' && trimmed !== 'null') {
+          if (trimmed === 'Service Item' || trimmed === 'Item') {
+            if (!resolvedName) resolvedName = trimmed;
+            continue;
+          }
+          resolvedName = trimmed;
+          break;
+        }
+      }
+    }
+
+    const unitPrice = Number(item.unitPrice ?? item.price ?? 0);
+    const quantity = Number(item.quantity ?? 1);
+    const totalPrice = Number(item.totalPrice ?? (unitPrice * quantity));
+
+    return {
+      ...item,
+      name: resolvedName || 'Item details unavailable',
+      title: item.title || resolvedName || undefined,
+      productName: item.productName || resolvedName || undefined,
+      quantity,
+      unitPrice,
+      price: unitPrice,
+      totalPrice
+    };
+  });
 
   const totalAmount = Number(docData?.totalAmount || 0);
   const advancePaid = Number(docData?.advancePaid ?? docData?.totalReceived ?? 0);
   const balanceAmount = Number(docData?.balanceAmount ?? docData?.remainingDue ?? Math.max(0, totalAmount - advancePaid));
 
-  const rawStatus = String(docData?.status || docData?.orderStatus || 'Pending').trim();
+  // --- RESOLVE STATUS (Requirement 3 & 4) ---
+  // Status priority:
+  // 1. Cancelled/Refunded terminal first
+  // 2. Completed / Installation Completed => INSTALLATION_COMPLETED (Stage 4)
+  // 3. Active stages (In Progress, Technician Assigned, Confirmed, Pending)
+  // Completed must NEVER remain Engineer Assigned because old orderStatus/currentStep is stale.
+  const rawServerStatus = (docData?.status !== undefined && docData?.status !== null ? String(docData.status) : '').trim();
+  const rawOrderStatus = (docData?.orderStatus !== undefined && docData?.orderStatus !== null ? String(docData.orderStatus) : '').trim();
+  const rawCurrentStep = (docData?.currentStep !== undefined && docData?.currentStep !== null ? String(docData.currentStep) : '').trim();
+
+  const lowerServerStatus = rawServerStatus.toLowerCase();
+  const lowerOrderStatus = rawOrderStatus.toLowerCase();
+
   let normalizedStatus: OrderStatus = 'Pending';
-  const lowerStatus = rawStatus.toLowerCase();
-  if (lowerStatus === 'completed') normalizedStatus = 'Completed';
-  else if (lowerStatus === 'cancelled' || lowerStatus === 'canceled') normalizedStatus = 'Cancelled';
-  else if (lowerStatus === 'in progress' || lowerStatus === 'in_progress' || lowerStatus === 'inprogress') normalizedStatus = 'In Progress';
-  else if (lowerStatus === 'technician assigned' || lowerStatus === 'technician_assigned' || lowerStatus === 'assigned') normalizedStatus = 'Technician Assigned';
-  else if (lowerStatus === 'confirmed' || lowerStatus === 'booking_received' || lowerStatus === 'booking received') normalizedStatus = 'Confirmed';
-  else if (lowerStatus === 'pending' || lowerStatus === 'created' || lowerStatus === 'open') normalizedStatus = 'Pending';
+
+  // 1. Cancelled/Refunded terminal first
+  if (
+    lowerServerStatus === 'cancelled' || lowerServerStatus === 'canceled' || lowerServerStatus === 'refunded' ||
+    lowerOrderStatus === 'cancelled' || lowerOrderStatus === 'canceled' || lowerOrderStatus === 'refunded'
+  ) {
+    normalizedStatus = 'Cancelled';
+  }
+  // 2. Completed / Installation Completed => Completed (INSTALLATION_COMPLETED)
+  // Server field 'status' takes priority over stale 'orderStatus' or 'currentStep'
+  else if (
+    lowerServerStatus === 'completed' || lowerServerStatus === 'installation completed' || lowerServerStatus === 'installation_completed' || lowerServerStatus === 'closed' || lowerServerStatus === 'resolved' ||
+    lowerOrderStatus === 'completed' || lowerOrderStatus === 'installation completed' || lowerOrderStatus === 'installation_completed'
+  ) {
+    normalizedStatus = 'Completed';
+  }
+  // 3. Active stages (only if NOT terminal and NOT completed)
+  else if (
+    lowerServerStatus === 'in progress' || lowerServerStatus === 'in_progress' || lowerServerStatus === 'inprogress' ||
+    lowerOrderStatus === 'in progress' || lowerOrderStatus === 'in_progress'
+  ) {
+    normalizedStatus = 'In Progress';
+  }
   else {
-    normalizedStatus = (['Pending', 'Confirmed', 'Technician Assigned', 'In Progress', 'Completed', 'Cancelled'].includes(rawStatus) ? rawStatus : 'Pending') as OrderStatus;
+    const rawTechId = docData?.technicianId;
+    const isTechCleared =
+      !rawTechId ||
+      rawTechId === 'none' ||
+      rawTechId === 'null' ||
+      String(rawTechId).trim() === '' ||
+      rawTechId === null ||
+      rawTechId === undefined;
+
+    if (
+      !isTechCleared ||
+      lowerServerStatus === 'technician assigned' || lowerServerStatus === 'technician_assigned' || lowerServerStatus === 'assigned' || lowerServerStatus === 'engineer assigned' || lowerServerStatus === 'dispatched' ||
+      lowerOrderStatus === 'technician assigned' || lowerOrderStatus === 'technician_assigned' || lowerOrderStatus === 'assigned' || lowerOrderStatus === 'engineer assigned' || lowerOrderStatus === 'dispatched'
+    ) {
+      if (isTechCleared && lowerServerStatus !== 'technician assigned' && lowerServerStatus !== 'technician_assigned') {
+        normalizedStatus = lowerServerStatus === 'confirmed' ? 'Confirmed' : 'Pending';
+      } else {
+        normalizedStatus = 'Technician Assigned';
+      }
+    } else if (
+      lowerServerStatus === 'confirmed' || lowerServerStatus === 'booking_received' || lowerServerStatus === 'booking received' ||
+      lowerOrderStatus === 'confirmed' || lowerOrderStatus === 'booking_received'
+    ) {
+      normalizedStatus = 'Confirmed';
+    } else {
+      normalizedStatus = 'Pending';
+    }
+  }
+
+  // --- RESOLVE PAYMENT (Requirement 5) ---
+  // Read latest paymentStatus / bookingPaymentStatus.
+  // Do NOT retain previous PAID value when Firestore now says Partially Paid.
+  const rawPaymentField = (
+    docData?.paymentStatus !== undefined && docData?.paymentStatus !== null && String(docData.paymentStatus).trim() !== ''
+      ? String(docData.paymentStatus).trim()
+      : (docData?.bookingPaymentStatus !== undefined && docData?.bookingPaymentStatus !== null ? String(docData.bookingPaymentStatus).trim() : '')
+  );
+
+  let normalizedPaymentStatus: 'Pending' | 'Partially Paid' | 'Paid' | 'Refunded' = 'Pending';
+  const lowerPayment = rawPaymentField.toLowerCase();
+  if (lowerPayment === 'partially paid' || lowerPayment === 'partially_paid' || lowerPayment === 'partial' || lowerPayment === 'partiallypaid') {
+    normalizedPaymentStatus = 'Partially Paid';
+  } else if (lowerPayment === 'paid') {
+    normalizedPaymentStatus = 'Paid';
+  } else if (lowerPayment === 'refunded') {
+    normalizedPaymentStatus = 'Refunded';
+  } else if (lowerPayment === 'pending') {
+    normalizedPaymentStatus = 'Pending';
+  } else {
+    if (advancePaid > 0 && advancePaid < totalAmount) {
+      normalizedPaymentStatus = 'Partially Paid';
+    } else if (advancePaid > 0 && advancePaid >= totalAmount) {
+      normalizedPaymentStatus = 'Paid';
+    } else {
+      normalizedPaymentStatus = 'Pending';
+    }
+  }
+
+  // --- RESOLVE TECHNICIAN (Requirement 6) ---
+  // If current snapshot has no technicianId/name/phone,
+  // CLEAR old technician state immediately.
+  // Do NOT retain DEMO.01 from cache/previous snapshot.
+  const rawTechId = docData?.technicianId;
+  const rawTechName = docData?.technicianName;
+  const rawTechPhone = docData?.technicianPhone;
+  const rawTechPhoto = docData?.technicianPhotoUrl || docData?.technicianAvatarUrl;
+  const rawTechAssignedAt = docData?.technicianAssignedAt;
+
+  const isTechCleared =
+    !rawTechId ||
+    rawTechId === 'none' ||
+    rawTechId === 'null' ||
+    String(rawTechId).trim() === '' ||
+    rawTechId === null ||
+    rawTechId === undefined;
+
+  const technicianId = isTechCleared ? undefined : String(rawTechId).trim();
+  const technicianName = (isTechCleared || !rawTechName || String(rawTechName).trim() === '' || rawTechName === 'none' || rawTechName === 'null')
+    ? undefined
+    : String(rawTechName).trim();
+  const technicianPhone = (isTechCleared || !rawTechPhone || String(rawTechPhone).trim() === '' || rawTechPhone === 'none')
+    ? undefined
+    : String(rawTechPhone).trim();
+  const technicianPhotoUrl = isTechCleared ? undefined : (rawTechPhoto || undefined);
+  const technicianAssignedAt = isTechCleared ? undefined : (parseFirestoreTimestamp(rawTechAssignedAt) || rawTechAssignedAt || undefined);
+
+  // --- TIMELINE STAGE RESOLUTION (Requirement 3 & 8) ---
+  const timelineStage = normalizedStatus === 'Cancelled'
+    ? 'CANCELLED'
+    : normalizedStatus === 'Completed'
+    ? 'INSTALLATION_COMPLETED'
+    : normalizedStatus === 'In Progress'
+    ? 'IN_PROGRESS'
+    : normalizedStatus === 'Technician Assigned'
+    ? 'ENGINEER_ASSIGNED'
+    : 'BOOKING_RECEIVED';
+
+  // --- LOG FOR EXACT ORDER HMTZ-872445 (Requirement 8) ---
+  const isTargetOrder = id === 'HMTZ-872445' || 
+                        id.includes('872445') || 
+                        docId === 'HMTZ-872445' || 
+                        docId.includes('872445') ||
+                        docData?.id === 'HMTZ-872445' ||
+                        docData?.orderId === 'HMTZ-872445';
+
+  if (isTargetOrder) {
+    console.log(`RAW SNAPSHOT:
+status=${rawServerStatus}
+orderStatus=${rawOrderStatus}
+currentStep=${rawCurrentStep}
+paymentStatus=${docData?.paymentStatus !== undefined && docData?.paymentStatus !== null ? String(docData.paymentStatus) : ''}
+bookingPaymentStatus=${docData?.bookingPaymentStatus !== undefined && docData?.bookingPaymentStatus !== null ? String(docData.bookingPaymentStatus) : ''}
+technicianId=${rawTechId !== undefined && rawTechId !== null ? String(rawTechId) : ''}
+technicianName=${rawTechName !== undefined && rawTechName !== null ? String(rawTechName) : ''}
+
+RESOLVED UI:
+status=${normalizedStatus}
+timelineStage=${timelineStage}
+payment=${normalizedPaymentStatus}
+technician=${technicianName || 'none'}`);
   }
 
   return sanitizeFirestoreTimestamps<Order>({
@@ -627,13 +823,13 @@ export function normalizeOrderFromFirestore(docData: any, docId: string): Order 
     remainingDue: Number(docData?.remainingDue ?? balanceAmount),
     bookingDate: parseFirestoreTimestamp(docData?.bookingDate) || String(docData?.bookingDate || new Date().toISOString().split('T')[0]),
     preferredSlot: String(docData?.preferredSlot || '10:00 AM - 01:00 PM'),
-    technicianId: docData?.technicianId || undefined,
-    technicianName: docData?.technicianName || undefined,
-    technicianPhone: docData?.technicianPhone || undefined,
-    technicianPhotoUrl: docData?.technicianPhotoUrl || docData?.technicianAvatarUrl || undefined,
-    technicianAssignedAt: parseFirestoreTimestamp(docData?.technicianAssignedAt) || docData?.technicianAssignedAt || undefined,
+    technicianId,
+    technicianName,
+    technicianPhone,
+    technicianPhotoUrl,
+    technicianAssignedAt,
     status: normalizedStatus,
-    paymentStatus: (docData?.paymentStatus || 'Pending') as any,
+    paymentStatus: normalizedPaymentStatus,
     paymentMethod: (docData?.paymentMethod || 'Cash on Service') as any,
     notes: docData?.notes || '',
     isTest: docData?.isTest === true || docData?.orderType === 'Test',

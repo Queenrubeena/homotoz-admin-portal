@@ -93,6 +93,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   const { isSuperAdmin, hasPermission } = useAuth();
   const canManageBrands = isSuperAdmin || hasPermission('brands', 'create') || hasPermission('products', 'create');
+  const canEditProduct = isSuperAdmin || hasPermission('products', 'edit') || hasPermission('products', 'create');
 
   // Filter and Layout States
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -273,7 +274,6 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
     await addProduct({
       productId: item.productId,
-      id: item.productId,
       categoryId: 'cat-cctv',
       categoryName: 'CCTV',
       category: 'CCTV',
@@ -359,7 +359,6 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       const finalPrice = item.basePrice > 0 ? Math.round(item.basePrice + (item.basePrice * effectiveGst) / 100) : 0;
       await addProduct({
         productId: item.productId,
-        id: item.productId,
         categoryId: 'cat-homesecurity',
         categoryName: 'Home Security',
         category: 'Home Security',
@@ -966,17 +965,22 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                               <Eye className="w-3.5 h-3.5" />
                             </button>
 
-                            {/* Edit Full Attributes */}
+                            {/* Edit Product Option */}
                             <button
                               type="button"
                               onClick={() => {
+                                if (!canEditProduct) {
+                                  addToast('warning', 'Permission Restricted', 'Only SUPER_ADMIN or authorized administrators can edit products.');
+                                  return;
+                                }
                                 setEditingProduct(product);
                                 setIsAddModalOpen(true);
                               }}
-                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                              title="Edit Full Attributes"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
+                              title="Edit Product (Name, Brand, Category, Variant, Price, GST, Image, Status)"
                             >
-                              <Edit2 className="w-3.5 h-3.5" />
+                              <Edit2 className="w-3.5 h-3.5 text-slate-700" />
+                              <span>Edit Product</span>
                             </button>
 
                             {/* Delete */}
@@ -1215,16 +1219,22 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                     >
                       <Eye className="w-3.5 h-3.5" />
                     </button>
+                    {/* Edit Product Option */}
                     <button
                       type="button"
                       onClick={() => {
+                        if (!canEditProduct) {
+                          addToast('warning', 'Permission Restricted', 'Only SUPER_ADMIN or authorized administrators can edit products.');
+                          return;
+                        }
                         setEditingProduct(product);
                         setIsAddModalOpen(true);
                       }}
-                      className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-white rounded-lg transition-colors cursor-pointer"
-                      title="Edit Full Attributes"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
+                      title="Edit Product (Name, Brand, Category, Variant, Price, GST, Image, Status)"
                     >
-                      <Edit2 className="w-3.5 h-3.5" />
+                      <Edit2 className="w-3.5 h-3.5 text-slate-700" />
+                      <span>Edit Product</span>
                     </button>
                     <button
                       type="button"

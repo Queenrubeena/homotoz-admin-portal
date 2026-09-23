@@ -126,12 +126,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     // Ensure Yashicom is always an option for Home Security
     if (category === 'Home Security' && !list.some(b => (b.name || '').toLowerCase() === 'yashicom')) {
       list.push({
-        id: 'brand-yashicom',
         brandId: 'brand-yashicom',
         name: 'Yashicom',
         category: 'Home Security',
         categoryId: 'cat-homesecurity',
         active: true,
+        sortOrder: 99,
         logoUrl: ''
       });
     }
@@ -326,7 +326,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     setSubmissionError(null);
 
     const errors: Record<string, string> = {};
-    if (!name.trim()) errors.name = 'Product name is required';
+    if (!name.trim()) errors.name = 'Product Name is required';
     if (!category) errors.category = 'Category is required';
 
     if (category === 'CCTV') {
@@ -340,7 +340,18 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
     if (!brand.trim()) errors.brand = 'Brand name is required';
     if (!specification.trim()) errors.specification = 'Technical specifications are required';
-    if (basePrice <= 0) errors.basePrice = 'Base price must be greater than ₹0';
+    
+    // Numeric unit price validation before save
+    const numBasePrice = Number(basePrice);
+    if (isNaN(numBasePrice) || numBasePrice <= 0) {
+      errors.basePrice = 'Unit Price must be a valid positive number greater than ₹0';
+    }
+
+    const numGst = Number(gstPercent);
+    if (isNaN(numGst) || numGst < 0 || numGst > 100) {
+      errors.gstPercent = 'GST % must be between 0% and 100%';
+    }
+
     if (!unitType) errors.unitType = 'Unit type is required';
 
     if (Object.keys(errors).length > 0) {
@@ -359,7 +370,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       ? (itemType === 'CAMERA' ? cameraType.trim() : itemType) 
       : (variant.trim() || 'General');
 
-    const fallbackImage = imageUrl || 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=600&auto=format&fit=crop&q=80';
+    // No hardcoded external fallback - use real uploaded URL or empty string
+    const finalImageString = selectedRawFile 
+      ? (imageUrl.startsWith('data:') ? '' : imageUrl.trim()) 
+      : imageUrl.trim();
 
     try {
       await onSubmitProduct(
@@ -382,13 +396,15 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           specification: specification.trim(),
           specifications: specification.trim(),
           description: description.trim(),
-          basePrice: basePrice,
-          price: basePrice,
+          basePrice: numBasePrice,
+          price: numBasePrice,
           unitType: unitType,
-          gstRate: gstPercent,
-          gstPercent: gstPercent,
+          gstRate: numGst,
+          gstPercent: numGst,
+          gstAmount: calculatedGst,
           finalPrice: calculatedFinal,
-          imageUrl: fallbackImage,
+          finalCustomerPrice: calculatedFinal,
+          imageUrl: finalImageString,
           active: isActive,
           isActive: isActive,
           stockStatus: stockStatus
@@ -419,8 +435,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={editingProduct ? `Edit Catalog Item (${editingProduct.id})` : 'Add New Item to Catalog Master'}
-      subtitle="Complete Firestore-controlled product attributes, specifications, unit pricing, and customer app visibility."
+      title={editingProduct ? `Edit Product: ${editingProduct.name || editingProduct.productName || editingProduct.id}` : 'Add New Product to Catalog'}
+      subtitle={editingProduct ? `SKU: ${editingProduct.id || editingProduct.productId} | Live Firestore Catalog & Cloud Storage` : 'Create authoritative product for live customer app & quotation engine.'}
       maxWidth="3xl"
     >
       <form onSubmit={handleSubmit} className="space-y-5">
@@ -537,29 +553,48 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 </button>
               )}
             </div>
-            <select
-              value={brandId || brand}
-              onChange={(e) => {
-                const b = brands.find(item => item.brandId === e.target.value || item.name === e.target.value);
-                if (b) {
-                  setBrand(b.name);
-                  setBrandId(b.brandId);
-                } else {
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={availableBrandsForCategory.some(b => (b.name || '').toLowerCase() === (brand || '').toLowerCase() || b.brandId === brandId) ? (brandId || brand) : '__custom__'}
+                onChange={(e) => {
+                  if (e.target.value === '__custom__') {
+                    // Manual typing mode preserved
+                  } else {
+                    const b = brands.find(item => item.brandId === e.target.value || item.name === e.target.value);
+                    if (b) {
+                      setBrand(b.name);
+                      setBrandId(b.brandId);
+                    } else {
+                      setBrand(e.target.value);
+                      setBrandId('');
+                    }
+                  }
+                }}
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-semibold text-slate-900"
+              >
+                <option value="" disabled>-- Select Preset --</option>
+                {availableBrandsForCategory.map((b) => (
+                  <option key={b.brandId || b.name} value={b.brandId || b.name}>
+                    {b.name}
+                  </option>
+                ))}
+                {!availableBrandsForCategory.some(b => (b.name || '').toLowerCase() === 'proteq') && (
+                  <option value="Proteq">Proteq</option>
+                )}
+                <option value="__custom__">Manual / Other...</option>
+              </select>
+              <input
+                type="text"
+                value={brand}
+                onChange={(e) => {
                   setBrand(e.target.value);
-                  setBrandId('');
-                }
-              }}
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-semibold text-slate-900"
-            >
-              {availableBrandsForCategory.map((b) => (
-                <option key={b.brandId || b.name} value={b.brandId || b.name}>
-                  {b.name}
-                </option>
-              ))}
-              {!availableBrandsForCategory.some(b => (b.name || '').toLowerCase() === 'proteq') && (
-                <option value="Proteq">Proteq</option>
-              )}
-            </select>
+                  const match = brands.find(b => b.name.toLowerCase() === e.target.value.toLowerCase().trim());
+                  setBrandId(match ? match.brandId : '');
+                }}
+                placeholder="Or type brand name..."
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-900"
+              />
+            </div>
           </div>
         </div>
 
@@ -829,13 +864,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             {/* Base Price */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Base Price (₹) <span className="text-rose-500">*</span>
+                Unit Price (₹) <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
                 <input
                   type="number"
                   min="0"
+                  step="1"
                   required
                   value={basePrice || ''}
                   onChange={(e) => setBasePrice(Number(e.target.value))}
@@ -843,6 +879,9 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                   className="w-full pl-7 pr-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-900"
                 />
               </div>
+              {fieldErrors.basePrice && (
+                <p className="text-[11px] text-rose-600 mt-1 font-semibold">{fieldErrors.basePrice}</p>
+              )}
             </div>
 
             {/* GST Rate */}
@@ -888,8 +927,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
           <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200">
             <div>
-              <div className="text-xs font-bold text-slate-800">Catalog Visibility</div>
-              <div className="text-[10px] text-slate-500">Live in Android Customer App</div>
+              <div className="text-xs font-bold text-slate-800">Product Status (Active / Inactive)</div>
+              <div className="text-[10px] text-slate-500">{isActive ? 'Active (Live in Customer App)' : 'Inactive (Hidden from Customer App)'}</div>
             </div>
             <label className="relative inline-flex items-center cursor-pointer">
               <input

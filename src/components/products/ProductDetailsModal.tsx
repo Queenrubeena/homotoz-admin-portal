@@ -139,9 +139,10 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
                 onEdit(product);
               }}
               className="px-4 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-xl transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm shadow-blue-600/20"
+              title="Edit Product"
             >
               <Edit2 className="w-3.5 h-3.5" />
-              Edit Catalog Item
+              Edit Product
             </button>
           </div>
         </div>
