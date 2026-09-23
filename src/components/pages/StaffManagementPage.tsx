@@ -71,16 +71,40 @@ const ROLE_OPTIONS: { role: AdminRole; label: string; description: string; badge
     badgeColor: 'bg-rose-500/10 text-rose-400 border-rose-500/20'
   },
   {
+    role: 'MANAGER',
+    label: 'Manager',
+    description: 'Operational control over Orders, Technicians, Products, Inventory Hub, and Reports.',
+    badgeColor: 'bg-blue-500/10 text-blue-400 border-blue-500/20'
+  },
+  {
+    role: 'SALES',
+    label: 'Sales',
+    description: 'Access to Dashboard, Customer Directory, and Orders booking creation/editing.',
+    badgeColor: 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+  },
+  {
+    role: 'AUDIT',
+    label: 'Audit',
+    description: 'View-only inspection of Audit Logs, Orders, and Payments. No edit or delete capabilities.',
+    badgeColor: 'bg-teal-500/10 text-teal-400 border-teal-500/20'
+  },
+  {
+    role: 'FINANCE',
+    label: 'Finance',
+    description: 'Comprehensive financial oversight: Payments, Customer Ledger, and Expenses & P&L.',
+    badgeColor: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+  },
+  {
     role: 'OPERATIONS_MANAGER',
     label: 'Operations Manager',
     description: 'Manages orders, services, complaints, technicians, customers, payments, and reporting.',
-    badgeColor: 'bg-blue-500/10 text-blue-400 border-blue-500/20'
+    badgeColor: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20'
   },
   {
     role: 'CATALOG_LEAD',
     label: 'Catalog Lead',
     description: 'Full management of products, services rate-cards, categories, and brands.',
-    badgeColor: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+    badgeColor: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20'
   },
   {
     role: 'SUPPORT_STAFF',
@@ -92,7 +116,7 @@ const ROLE_OPTIONS: { role: AdminRole; label: string; description: string; badge
     role: 'CUSTOM',
     label: 'Custom Role',
     description: 'Tailored granular permissions assigned individually per administrative module.',
-    badgeColor: 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+    badgeColor: 'bg-slate-500/10 text-slate-300 border-slate-500/20'
   }
 ];
 
@@ -332,9 +356,9 @@ export const StaffManagementPage: React.FC = () => {
       displayName: '',
       email: '',
       phone: '',
-      role: 'SUPPORT_STAFF',
+      role: 'MANAGER',
       status: 'active',
-      permissions: getDefaultPermissionsForRole('SUPPORT_STAFF'),
+      permissions: getDefaultPermissionsForRole('MANAGER'),
       customPermissions: false,
       password: '',
       newPassword: ''

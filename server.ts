@@ -229,9 +229,14 @@ async function requireActiveStaff(req: express.Request, res: express.Response, n
       actorRole = 'SUPER_ADMIN';
     }
 
+    let callerPermissions: Record<string, any> | null = null;
+
     try {
       const firestore = getAdminFirestore();
-      const adminUserDoc = await firestore.collection('admin_users').doc(callerUid).get();
+      let adminUserDoc = await firestore.collection('admin_users').doc(callerUid).get();
+      if (!adminUserDoc.exists) {
+        adminUserDoc = await firestore.collection('staff').doc(callerUid).get();
+      }
 
       if (adminUserDoc.exists) {
         const userData = adminUserDoc.data();
@@ -243,6 +248,9 @@ async function requireActiveStaff(req: express.Request, res: express.Response, n
         actorRole = userData?.role || actorRole;
         if (userData?.name || userData?.displayName) {
           actorName = userData.name || userData.displayName;
+        }
+        if (userData?.permissions) {
+          callerPermissions = userData.permissions;
         }
       }
     } catch (fsErr: any) {
@@ -256,12 +264,21 @@ async function requireActiveStaff(req: express.Request, res: express.Response, n
       }
     }
 
+    const isSuper = (
+      actorRole === 'SUPER_ADMIN' || 
+      actorRole === 'Super Admin' || 
+      isInitialBootstrap || 
+      callerEmail === SUPER_ADMIN_EMAIL.toLowerCase() ||
+      callerEmail === SECONDARY_SUPER_ADMIN_EMAIL.toLowerCase()
+    );
+
     (req as any).caller = {
       uid: callerUid,
       email: callerEmail,
       displayName: actorName,
-      role: actorRole,
-      isSuperAdmin: actorRole === 'SUPER_ADMIN' || actorRole === 'Super Admin'
+      role: isSuper ? 'SUPER_ADMIN' : actorRole,
+      isSuperAdmin: isSuper,
+      permissions: callerPermissions
     };
 
     next();
@@ -271,6 +288,90 @@ async function requireActiveStaff(req: express.Request, res: express.Response, n
       error: `Authentication failed: ${err?.message || 'Invalid token'}`
     });
   }
+}
+
+/**
+ * Middleware to verify role and permission for a specific module and action.
+ */
+function requireStaffPermission(module: string, action: 'view' | 'create' | 'edit' | 'delete' = 'view') {
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const caller = (req as any).caller;
+    if (!caller) {
+      return res.status(401).json({ error: 'Unauthorized: Staff authentication required.' });
+    }
+
+    // Existing SUPER_ADMIN account keeps full access
+    if (caller.isSuperAdmin || caller.role === 'SUPER_ADMIN') {
+      return next();
+    }
+
+    const role = String(caller.role || '').toUpperCase();
+    const permissions = caller.permissions;
+
+    // Granular permissions check if stored
+    if (permissions && permissions[module] && permissions[module][action] === true) {
+      return next();
+    }
+
+    // Role-specific permission logic:
+    // AUDIT: Audit Logs, Orders view only, Payments view only, NO delete/edit
+    if (role === 'AUDIT') {
+      if (action !== 'view') {
+        return res.status(403).json({
+          error: `Forbidden: AUDIT role has view-only access and cannot perform ${action} operations.`
+        });
+      }
+      if (['audit_logs', 'orders', 'payments'].includes(module)) {
+        return next();
+      }
+      return res.status(403).json({
+        error: `Forbidden: AUDIT role does not have access to ${module}.`
+      });
+    }
+
+    // SALES: Dashboard, Customers, Orders (view, create, edit; no delete)
+    if (role === 'SALES') {
+      if (action === 'delete') {
+        return res.status(403).json({ error: 'Forbidden: SALES role cannot delete records.' });
+      }
+      if (['dashboard', 'customers', 'orders'].includes(module)) {
+        return next();
+      }
+      return res.status(403).json({
+        error: `Forbidden: SALES role does not have access to ${module}.`
+      });
+    }
+
+    // FINANCE: Payments, Customer Ledger (payments), Expenses & P&L (payments, expenses)
+    if (role === 'FINANCE') {
+      if (action === 'delete') {
+        return res.status(403).json({ error: 'Forbidden: FINANCE role cannot delete records.' });
+      }
+      if (['payments', 'expenses'].includes(module)) {
+        return next();
+      }
+      return res.status(403).json({
+        error: `Forbidden: FINANCE role does not have access to ${module}.`
+      });
+    }
+
+    // MANAGER: Orders, Technicians, Products, Inventory, Reports (view, create, edit; no delete)
+    if (role === 'MANAGER') {
+      if (action === 'delete') {
+        return res.status(403).json({ error: 'Forbidden: MANAGER role cannot delete records.' });
+      }
+      if (['orders', 'technicians', 'products', 'inventory', 'reports'].includes(module)) {
+        return next();
+      }
+      return res.status(403).json({
+        error: `Forbidden: MANAGER role does not have access to ${module}.`
+      });
+    }
+
+    return res.status(403).json({
+      error: `Forbidden: Insufficient privileges for module '${module}' action '${action}'.`
+    });
+  };
 }
 
 /**
@@ -785,7 +886,7 @@ async function startServer() {
   // ----------------------------------------------------------------------
   // 1. POST /api/admin/orders/assign-technician
   // ----------------------------------------------------------------------
-  app.post('/api/admin/orders/assign-technician', requireActiveStaff, async (req: express.Request, res: express.Response) => {
+  app.post('/api/admin/orders/assign-technician', requireActiveStaff, requireStaffPermission('orders', 'edit'), async (req: express.Request, res: express.Response) => {
     const caller = (req as any).caller;
     const { orderId, technicianId, technicianName, technicianPhone, technicianPhotoUrl, reason } = req.body;
 
@@ -934,7 +1035,7 @@ async function startServer() {
   // ----------------------------------------------------------------------
   // 1b. POST /api/admin/technicians/status
   // ----------------------------------------------------------------------
-  app.post('/api/admin/technicians/status', requireActiveStaff, async (req: express.Request, res: express.Response) => {
+  app.post('/api/admin/technicians/status', requireActiveStaff, requireStaffPermission('technicians', 'edit'), async (req: express.Request, res: express.Response) => {
     const caller = (req as any).caller;
     const { technicianId, status } = req.body;
 
@@ -999,7 +1100,7 @@ async function startServer() {
   // ----------------------------------------------------------------------
   // 2. POST /api/admin/orders/status
   // ----------------------------------------------------------------------
-  app.post('/api/admin/orders/status', requireActiveStaff, async (req: express.Request, res: express.Response) => {
+  app.post('/api/admin/orders/status', requireActiveStaff, requireStaffPermission('orders', 'edit'), async (req: express.Request, res: express.Response) => {
     const caller = (req as any).caller;
     const { orderId, status, note } = req.body;
 
@@ -1090,7 +1191,7 @@ async function startServer() {
   // ----------------------------------------------------------------------
   // 3. POST /api/admin/orders/payment
   // ----------------------------------------------------------------------
-  app.post('/api/admin/orders/payment', requireActiveStaff, async (req: express.Request, res: express.Response) => {
+  app.post('/api/admin/orders/payment', requireActiveStaff, requireStaffPermission('payments', 'create'), async (req: express.Request, res: express.Response) => {
     const caller = (req as any).caller;
     const { orderId, paymentStatus, amountPaid, balanceAmount, paymentMode, transactionRef, notes, collectedBy } = req.body;
 
@@ -1622,7 +1723,7 @@ async function startServer() {
       return res.status(400).json({ error: 'Temporary password must be at least 6 characters.' });
     }
 
-    const validRoles = ['SUPER_ADMIN', 'OPERATIONS_MANAGER', 'CATALOG_LEAD', 'SUPPORT_STAFF', 'CUSTOM'];
+    const validRoles = ['SUPER_ADMIN', 'MANAGER', 'SALES', 'AUDIT', 'FINANCE', 'OPERATIONS_MANAGER', 'CATALOG_LEAD', 'SUPPORT_STAFF', 'CUSTOM'];
     const assignedRole = validRoles.includes(role) ? role : 'SUPPORT_STAFF';
     const assignedStatus = status === 'inactive' ? 'inactive' : 'active';
     const cleanEmail = email.trim().toLowerCase();
@@ -1661,7 +1762,7 @@ async function startServer() {
         updatedAt: now
       };
 
-      // Step 2: Set Custom Claims & Save Firestore admin_users/{authUid} document
+      // Step 2: Set Custom Claims & Save Firestore admin_users/{authUid} and staff/{authUid} documents
       try {
         await authAdmin.setCustomUserClaims(authUid, {
           role: assignedRole,
@@ -1672,6 +1773,7 @@ async function startServer() {
       }
 
       await firestore.collection('admin_users').doc(authUid).set(staffDocData);
+      await firestore.collection('staff').doc(authUid).set(staffDocData).catch(() => {});
 
       // Step 3: Record Audit Log (Never record plain password)
       await writeServerAuditLog({
@@ -1765,6 +1867,10 @@ async function startServer() {
         status: status,
         updatedAt: now
       });
+      await firestore.collection('staff').doc(targetUid).set({
+        status: status,
+        updatedAt: now
+      }, { merge: true }).catch(() => {});
 
       // Update Firebase Auth user disabled state
       try {
@@ -1848,6 +1954,7 @@ async function startServer() {
 
       // Update Firestore document
       await targetDocRef.update(updatedFields);
+      await firestore.collection('staff').doc(targetUid).set(updatedFields, { merge: true }).catch(() => {});
 
       // Update Firebase Auth user details if provided
       const authUpdates: UpdateRequest = {};
@@ -1941,6 +2048,7 @@ async function startServer() {
 
       // Delete from Firestore
       await targetDocRef.delete();
+      await firestore.collection('staff').doc(targetUid).delete().catch(() => {});
 
       // Delete user from Firebase Auth
       try {

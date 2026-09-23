@@ -851,6 +851,10 @@ export interface AdminNotification {
 
 export type AdminRole = 
   | 'SUPER_ADMIN' 
+  | 'MANAGER'
+  | 'SALES'
+  | 'AUDIT'
+  | 'FINANCE'
   | 'OPERATIONS_MANAGER' 
   | 'CATALOG_LEAD' 
   | 'SUPPORT_STAFF' 
@@ -874,7 +878,8 @@ export type PermissionModule =
   | 'notifications'
   | 'settings' 
   | 'staff' 
-  | 'audit_logs';
+  | 'audit_logs'
+  | 'reports';
 
 export type PermissionAction = 'view' | 'create' | 'edit' | 'delete';
 
@@ -889,6 +894,7 @@ export type StaffPermissions = Record<PermissionModule, ModulePermissions>;
 
 export interface AdminUserRecord {
   uid: string;
+  id?: string;
   email: string;
   name?: string;
   displayName: string;

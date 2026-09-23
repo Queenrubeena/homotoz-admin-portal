@@ -18,13 +18,14 @@ export const ALL_PERMISSION_MODULES: PermissionModule[] = [
   'notifications',
   'settings',
   'staff',
-  'audit_logs'
+  'audit_logs',
+  'reports'
 ];
 
 export const MODULE_DISPLAY_NAMES: Record<PermissionModule, { label: string; description: string }> = {
   dashboard: { label: 'Dashboard & Metrics', description: 'View operational statistics, revenue, and high-level KPIs' },
   products: { label: 'Products Catalog', description: 'Manage hardware products, inventory models, pricing, and GST rates' },
-  services: { label: 'Services & Complaints', description: 'Manage 25 rate-card checkups, complaints, and inspection dispatches' },
+  services: { label: 'Services & Complaints', description: 'Manage rate-card checkups, complaints, and inspection dispatches' },
   orders: { label: 'Orders & Bookings', description: 'Create bookings, update order workflow statuses, and assign technicians' },
   customers: { label: 'Customer Directory', description: 'View and edit customer accounts, contact details, and order history' },
   amc: { label: 'AMC & Subscriptions', description: 'Manage annual maintenance contracts, visit entitlements, routine service schedules, and renewals' },
@@ -39,7 +40,8 @@ export const MODULE_DISPLAY_NAMES: Record<PermissionModule, { label: string; des
   notifications: { label: 'Notifications & WhatsApp/SMS Automation', description: 'Manage trigger rules, templates, WhatsApp/SMS channels, test console, and delivery logs' },
   settings: { label: 'App & Business Settings', description: 'Configure company profile, GST rates, advance % and operational rules' },
   staff: { label: 'Admin & Staff Management', description: 'Create, edit, grant permissions, or revoke admin/staff access (Super Admin only)' },
-  audit_logs: { label: 'System Audit Logs', description: 'Review immutable chronological audit trail of all administrative actions' }
+  audit_logs: { label: 'System Audit Logs', description: 'Review immutable chronological audit trail of all administrative actions' },
+  reports: { label: 'Reports & Analytics', description: 'Operational, revenue, order fulfillment, and workforce performance reports' }
 };
 
 // Seed / Bootstrap email addresses used strictly for first-time account initialization in Firestore
@@ -64,7 +66,96 @@ const FULL_PERMISSIONS: StaffPermissions = {
   notifications: { view: true, create: true, edit: true, delete: true },
   settings: { view: true, create: true, edit: true, delete: true },
   staff: { view: true, create: true, edit: true, delete: true },
-  audit_logs: { view: true, create: true, edit: true, delete: true }
+  audit_logs: { view: true, create: true, edit: true, delete: true },
+  reports: { view: true, create: true, edit: true, delete: true }
+};
+
+const MANAGER_PERMISSIONS: StaffPermissions = {
+  dashboard: { view: false, create: false, edit: false, delete: false },
+  products: { view: true, create: true, edit: true, delete: false },
+  services: { view: false, create: false, edit: false, delete: false },
+  orders: { view: true, create: true, edit: true, delete: false },
+  customers: { view: false, create: false, edit: false, delete: false },
+  amc: { view: false, create: false, edit: false, delete: false },
+  technicians: { view: true, create: true, edit: true, delete: false },
+  payments: { view: false, create: false, edit: false, delete: false },
+  expenses: { view: false, create: false, edit: false, delete: false },
+  inventory: { view: true, create: true, edit: true, delete: false },
+  suppliers: { view: false, create: false, edit: false, delete: false },
+  purchases: { view: false, create: false, edit: false, delete: false },
+  categories: { view: false, create: false, edit: false, delete: false },
+  brands: { view: false, create: false, edit: false, delete: false },
+  notifications: { view: false, create: false, edit: false, delete: false },
+  settings: { view: false, create: false, edit: false, delete: false },
+  staff: { view: false, create: false, edit: false, delete: false },
+  audit_logs: { view: false, create: false, edit: false, delete: false },
+  reports: { view: true, create: false, edit: false, delete: false }
+};
+
+const SALES_PERMISSIONS: StaffPermissions = {
+  dashboard: { view: true, create: false, edit: false, delete: false },
+  products: { view: false, create: false, edit: false, delete: false },
+  services: { view: false, create: false, edit: false, delete: false },
+  orders: { view: true, create: true, edit: true, delete: false },
+  customers: { view: true, create: true, edit: true, delete: false },
+  amc: { view: false, create: false, edit: false, delete: false },
+  technicians: { view: false, create: false, edit: false, delete: false },
+  payments: { view: false, create: false, edit: false, delete: false },
+  expenses: { view: false, create: false, edit: false, delete: false },
+  inventory: { view: false, create: false, edit: false, delete: false },
+  suppliers: { view: false, create: false, edit: false, delete: false },
+  purchases: { view: false, create: false, edit: false, delete: false },
+  categories: { view: false, create: false, edit: false, delete: false },
+  brands: { view: false, create: false, edit: false, delete: false },
+  notifications: { view: false, create: false, edit: false, delete: false },
+  settings: { view: false, create: false, edit: false, delete: false },
+  staff: { view: false, create: false, edit: false, delete: false },
+  audit_logs: { view: false, create: false, edit: false, delete: false },
+  reports: { view: false, create: false, edit: false, delete: false }
+};
+
+const AUDIT_PERMISSIONS: StaffPermissions = {
+  dashboard: { view: false, create: false, edit: false, delete: false },
+  products: { view: false, create: false, edit: false, delete: false },
+  services: { view: false, create: false, edit: false, delete: false },
+  orders: { view: true, create: false, edit: false, delete: false },
+  customers: { view: false, create: false, edit: false, delete: false },
+  amc: { view: false, create: false, edit: false, delete: false },
+  technicians: { view: false, create: false, edit: false, delete: false },
+  payments: { view: true, create: false, edit: false, delete: false },
+  expenses: { view: false, create: false, edit: false, delete: false },
+  inventory: { view: false, create: false, edit: false, delete: false },
+  suppliers: { view: false, create: false, edit: false, delete: false },
+  purchases: { view: false, create: false, edit: false, delete: false },
+  categories: { view: false, create: false, edit: false, delete: false },
+  brands: { view: false, create: false, edit: false, delete: false },
+  notifications: { view: false, create: false, edit: false, delete: false },
+  settings: { view: false, create: false, edit: false, delete: false },
+  staff: { view: false, create: false, edit: false, delete: false },
+  audit_logs: { view: true, create: false, edit: false, delete: false },
+  reports: { view: false, create: false, edit: false, delete: false }
+};
+
+const FINANCE_PERMISSIONS: StaffPermissions = {
+  dashboard: { view: false, create: false, edit: false, delete: false },
+  products: { view: false, create: false, edit: false, delete: false },
+  services: { view: false, create: false, edit: false, delete: false },
+  orders: { view: false, create: false, edit: false, delete: false },
+  customers: { view: false, create: false, edit: false, delete: false },
+  amc: { view: false, create: false, edit: false, delete: false },
+  technicians: { view: false, create: false, edit: false, delete: false },
+  payments: { view: true, create: true, edit: true, delete: false },
+  expenses: { view: true, create: true, edit: true, delete: false },
+  inventory: { view: false, create: false, edit: false, delete: false },
+  suppliers: { view: false, create: false, edit: false, delete: false },
+  purchases: { view: false, create: false, edit: false, delete: false },
+  categories: { view: false, create: false, edit: false, delete: false },
+  brands: { view: false, create: false, edit: false, delete: false },
+  notifications: { view: false, create: false, edit: false, delete: false },
+  settings: { view: false, create: false, edit: false, delete: false },
+  staff: { view: false, create: false, edit: false, delete: false },
+  audit_logs: { view: false, create: false, edit: false, delete: false },
+  reports: { view: false, create: false, edit: false, delete: false }
 };
 
 const OPERATIONS_MANAGER_PERMISSIONS: StaffPermissions = {
@@ -85,7 +176,8 @@ const OPERATIONS_MANAGER_PERMISSIONS: StaffPermissions = {
   notifications: { view: true, create: true, edit: true, delete: false },
   settings: { view: true, create: false, edit: false, delete: false },
   staff: { view: false, create: false, edit: false, delete: false },
-  audit_logs: { view: true, create: false, edit: false, delete: false }
+  audit_logs: { view: true, create: false, edit: false, delete: false },
+  reports: { view: true, create: false, edit: false, delete: false }
 };
 
 const CATALOG_LEAD_PERMISSIONS: StaffPermissions = {
@@ -106,7 +198,8 @@ const CATALOG_LEAD_PERMISSIONS: StaffPermissions = {
   notifications: { view: false, create: false, edit: false, delete: false },
   settings: { view: false, create: false, edit: false, delete: false },
   staff: { view: false, create: false, edit: false, delete: false },
-  audit_logs: { view: false, create: false, edit: false, delete: false }
+  audit_logs: { view: false, create: false, edit: false, delete: false },
+  reports: { view: false, create: false, edit: false, delete: false }
 };
 
 const SUPPORT_STAFF_PERMISSIONS: StaffPermissions = {
@@ -127,11 +220,16 @@ const SUPPORT_STAFF_PERMISSIONS: StaffPermissions = {
   notifications: { view: true, create: true, edit: false, delete: false },
   settings: { view: false, create: false, edit: false, delete: false },
   staff: { view: false, create: false, edit: false, delete: false },
-  audit_logs: { view: false, create: false, edit: false, delete: false }
+  audit_logs: { view: false, create: false, edit: false, delete: false },
+  reports: { view: false, create: false, edit: false, delete: false }
 };
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<AdminRole, StaffPermissions> = {
   SUPER_ADMIN: FULL_PERMISSIONS,
+  MANAGER: MANAGER_PERMISSIONS,
+  SALES: SALES_PERMISSIONS,
+  AUDIT: AUDIT_PERMISSIONS,
+  FINANCE: FINANCE_PERMISSIONS,
   OPERATIONS_MANAGER: OPERATIONS_MANAGER_PERMISSIONS,
   CATALOG_LEAD: CATALOG_LEAD_PERMISSIONS,
   SUPPORT_STAFF: SUPPORT_STAFF_PERMISSIONS,
@@ -177,7 +275,11 @@ export function hasModulePermission(
   }
 
   const modulePerms = permissions[module];
-  if (!modulePerms) return false;
+  if (!modulePerms) {
+    const roleKey = (user.role as AdminRole) || 'SUPPORT_STAFF';
+    const fallbackMap = DEFAULT_ROLE_PERMISSIONS[roleKey];
+    return fallbackMap?.[module]?.[action] ?? false;
+  }
 
   return !!modulePerms[action];
 }
@@ -242,7 +344,11 @@ export function mapNavigationSectionToModule(sectionName?: string | null): Permi
     case 'alerts':
       return 'notifications';
     case 'reports':
-      return 'dashboard';
+      return 'reports';
+    case 'android app':
+    case 'android_app':
+    case 'app simulator':
+      return 'orders';
     case 'settings':
       return 'settings';
     case 'staff':

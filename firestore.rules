@@ -44,10 +44,15 @@ service cloud.firestore {
 
     function hasStaffPermission(module, action) {
       return isSuperAdmin() || (
-        isAdminActive() &&
-        getAdminDoc().permissions != null &&
-        getAdminDoc().permissions[module] != null &&
-        getAdminDoc().permissions[module][action] == true
+        isAdminActive() && (
+          (getAdminDoc().permissions != null &&
+           getAdminDoc().permissions[module] != null &&
+           getAdminDoc().permissions[module][action] == true) ||
+          (getAdminDoc().role == 'AUDIT' && action == 'view' && module in ['audit_logs', 'orders', 'payments']) ||
+          (getAdminDoc().role == 'SALES' && action in ['view', 'create', 'edit'] && module in ['dashboard', 'customers', 'orders']) ||
+          (getAdminDoc().role == 'FINANCE' && action in ['view', 'create', 'edit'] && module in ['payments', 'expenses']) ||
+          (getAdminDoc().role == 'MANAGER' && action in ['view', 'create', 'edit'] && module in ['orders', 'technicians', 'products', 'inventory', 'reports'])
+        )
       );
     }
 
@@ -338,6 +343,23 @@ service cloud.firestore {
       allow update: if isSuperAdmin() || (
         isAuthenticated() &&
         request.auth.uid == adminId &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.status == resource.data.status &&
+        request.resource.data.permissions == resource.data.permissions
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    match /staff/{staffId} {
+      allow read: if isSuperAdmin() || isAdminActive() || (isAuthenticated() && request.auth.uid == staffId);
+      allow create: if isSuperAdmin() || (
+        isAuthenticated() &&
+        request.auth.uid == staffId &&
+        request.resource.data.status == 'active'
+      );
+      allow update: if isSuperAdmin() || (
+        isAuthenticated() &&
+        request.auth.uid == staffId &&
         request.resource.data.role == resource.data.role &&
         request.resource.data.status == resource.data.status &&
         request.resource.data.permissions == resource.data.permissions

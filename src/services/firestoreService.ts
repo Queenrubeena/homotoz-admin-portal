@@ -60,7 +60,11 @@ import {
   INITIAL_TECHNICIANS,
   INITIAL_ORDERS
 } from '../data/mockData';
-import { RAW_PROTEQ_CCTV_MASTER_DEFINITIONS, RAW_CP_PLUS_2_4_MP_VARIANTS } from '../data/cctvCatalogPresets';
+import { 
+  RAW_PROTEQ_CCTV_MASTER_DEFINITIONS, 
+  RAW_CP_PLUS_2_4_MP_VARIANTS,
+  RAW_CCTV_FORM_FACTOR_CATALOG 
+} from '../data/cctvCatalogPresets';
 import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../data/homeSecurityPresets';
 import { sanitizeFirestoreTimestamps, parseAnyDate } from '../utils/dateUtils';
 import { sanitizeForFirestore } from './adminManagementService';
@@ -3075,47 +3079,87 @@ export async function seedInitialProductsIfEmpty(): Promise<void> {
       console.log('Catalog products successfully seeded into Cloud Firestore.');
     }
 
-    // Ensure CP Plus 2.4 MP variants and Brand exist in Firestore
-    await ensureCpPlusVariantsInFirestore();
+    // Ensure full CCTV Form Factor catalog (Proteq, CP Plus, Hikvision) and Brands exist in Firestore
+    await ensureCctvFormFactorCatalogInFirestore();
   } catch (err) {
     console.warn('Notice seeding catalog products:', err);
   }
 }
 
 /**
- * Ensures the 3 authoritative CP Plus 2.4 MP HD Camera variants (Basic, Mic, Colour View + Mic)
- * and the 'brand-cp-plus' document exist in Firestore.
- * Does not overwrite existing price or image edits made by Super Admin.
+ * Ensures the CCTV Form Factor master catalog (Proteq, CP Plus, Hikvision)
+ * and all 3 brand documents exist in Firestore with BOTH Bullet and Dome form factors.
+ * CRITICAL RULE: Uses merge: true only for missing defaults, NEVER overwrites existing custom values.
  */
-export async function ensureCpPlusVariantsInFirestore(): Promise<void> {
+export async function ensureCctvFormFactorCatalogInFirestore(): Promise<void> {
   try {
     const batch = writeBatch(db);
     let needsCommit = false;
 
-    // Check brand CP Plus
-    const brandRef = doc(db, COLLECTIONS.BRANDS, 'brand-cp-plus');
-    const brandSnap = await getDoc(brandRef);
-    if (!brandSnap.exists()) {
-      batch.set(brandRef, sanitizeForFirestore({
-        brandId: 'brand-cp-plus',
-        name: 'CP Plus',
-        category: 'CCTV',
-        categoryId: 'cat-cctv',
-        categoryIds: ['cat-cctv'],
-        active: true,
-        sortOrder: 2,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      }), { merge: true });
-      needsCommit = true;
+    // 1. Ensure all 3 CCTV Brands exist in Firestore
+    const requiredBrands = [
+      { id: 'brand-proteq', name: 'Proteq', sortOrder: 1 },
+      { id: 'brand-cp-plus', name: 'CP Plus', sortOrder: 2 },
+      { id: 'brand-hikvision', name: 'Hikvision', sortOrder: 3 }
+    ];
+
+    for (const b of requiredBrands) {
+      const brandRef = doc(db, COLLECTIONS.BRANDS, b.id);
+      const brandSnap = await getDoc(brandRef);
+      if (!brandSnap.exists()) {
+        batch.set(brandRef, sanitizeForFirestore({
+          brandId: b.id,
+          name: b.name,
+          category: 'CCTV',
+          categoryId: 'cat-cctv',
+          categoryIds: ['cat-cctv'],
+          active: true,
+          sortOrder: b.sortOrder,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        }), { merge: true });
+        needsCommit = true;
+      }
     }
 
-    // Check each of the 3 variants
-    for (const item of RAW_CP_PLUS_2_4_MP_VARIANTS) {
+    // 2. Ensure each CCTV Form Factor item exists in Firestore without overwriting custom edits
+    for (const item of RAW_CCTV_FORM_FACTOR_CATALOG) {
       const docRef = doc(db, COLLECTIONS.PRODUCTS, item.productId);
       const docSnap = await getDoc(docRef);
+
       if (!docSnap.exists()) {
-        const finalPrice = Math.round(item.basePrice + (item.basePrice * 18) / 100);
+        // Check if there is an existing legacy doc (e.g. cpplus-hd-camera-2.4mp-basic without -bullet suffix)
+        // to inherit any previously saved custom prices/images
+        let inheritedBasePrice = item.basePrice;
+        let inheritedGst = 18;
+        let inheritedImageUrl = item.imageUrl;
+        let inheritedActive = true;
+
+        if (item.legacyAliasIds && item.legacyAliasIds.length > 0) {
+          for (const aliasId of item.legacyAliasIds) {
+            if (aliasId !== item.productId) {
+              const legacySnap = await getDoc(doc(db, COLLECTIONS.PRODUCTS, aliasId));
+              if (legacySnap.exists()) {
+                const legData = legacySnap.data();
+                if (legData?.basePrice || legData?.price) {
+                  inheritedBasePrice = Number(legData.basePrice ?? legData.price);
+                }
+                if (legData?.gstRate || legData?.gstPercent) {
+                  inheritedGst = Number(legData.gstRate ?? legData.gstPercent);
+                }
+                if (legData?.imageUrl) {
+                  inheritedImageUrl = String(legData.imageUrl);
+                }
+                if (legData?.active !== undefined) {
+                  inheritedActive = Boolean(legData.active);
+                }
+                break;
+              }
+            }
+          }
+        }
+
+        const finalPrice = Math.round(inheritedBasePrice + (inheritedBasePrice * inheritedGst) / 100);
         const formatted = formatProductToFirestore({
           productId: item.productId,
           id: item.productId,
@@ -3130,7 +3174,7 @@ export async function ensureCpPlusVariantsInFirestore(): Promise<void> {
           indoorOutdoor: item.indoorOutdoor,
           cameraStyle: item.cameraStyle,
           brand: item.brand,
-          brandId: 'brand-cp-plus',
+          brandId: item.brandId,
           model: item.model,
           variant: item.variant,
           name: item.name,
@@ -3138,21 +3182,22 @@ export async function ensureCpPlusVariantsInFirestore(): Promise<void> {
           specification: item.specifications,
           specifications: item.specifications,
           description: item.description,
-          basePrice: item.basePrice,
-          price: item.basePrice,
+          basePrice: inheritedBasePrice,
+          price: inheritedBasePrice,
           unitType: item.unitType,
-          gstRate: 18,
-          gstPercent: 18,
+          gstRate: inheritedGst,
+          gstPercent: inheritedGst,
           finalPrice: finalPrice,
           finalCustomerPrice: finalPrice,
-          imageUrl: item.imageUrl,
-          active: true,
-          isActive: true,
+          imageUrl: inheritedImageUrl,
+          active: inheritedActive,
+          isActive: inheritedActive,
           stock: 20,
           currentStock: 20,
           minStockLevel: 5,
           stockStatus: 'In Stock'
         });
+
         batch.set(docRef, sanitizeForFirestore(formatted), { merge: true });
         needsCommit = true;
       }
@@ -3160,11 +3205,18 @@ export async function ensureCpPlusVariantsInFirestore(): Promise<void> {
 
     if (needsCommit) {
       await batch.commit();
-      console.log('CP Plus 2.4 MP variants and brand verified/seeded into Firestore.');
+      console.log('Expanded CCTV Form Factor catalog (Bullet/Dome) verified/seeded into Firestore.');
     }
   } catch (err) {
-    console.warn('Notice ensuring CP Plus variants in Firestore:', err);
+    console.warn('Notice ensuring CCTV form factor catalog in Firestore:', err);
   }
+}
+
+/**
+ * Backward compatibility alias for ensureCpPlusVariantsInFirestore
+ */
+export async function ensureCpPlusVariantsInFirestore(): Promise<void> {
+  return ensureCctvFormFactorCatalogInFirestore();
 }
 
 

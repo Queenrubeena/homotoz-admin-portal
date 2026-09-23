@@ -90,8 +90,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navItems = allNavItems.filter((item) => {
     if (isSuperAdmin) return true;
     if (item.superAdminOnly) return false;
+
+    const role = (adminProfile?.role || '').toUpperCase();
+    if (!adminProfile?.customPermissions) {
+      if (role === 'SALES') {
+        return item.id === 'Dashboard' || item.id === 'Customers' || item.id === 'Orders';
+      }
+      if (role === 'MANAGER') {
+        return item.id === 'Orders' || item.id === 'Technicians' || item.id === 'Products' || item.id === 'Inventory' || item.id === 'Reports';
+      }
+      if (role === 'AUDIT') {
+        return item.id === 'Audit Logs' || item.id === 'Orders' || item.id === 'Payments';
+      }
+      if (role === 'FINANCE') {
+        return item.id === 'Payments' || item.id === 'Customer Ledger' || item.id === 'Expenses';
+      }
+    }
+
     const mod = mapNavigationSectionToModule(item.id);
-    if (!mod) return true;
+    if (!mod) return false;
     return hasPermission(mod, 'view');
   });
 
@@ -111,12 +128,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div>
               <div className="flex items-center gap-1.5">
                 <span className="font-bold text-lg text-white tracking-tight">HOMOTOZ</span>
-                <span className={`text-[10px] px-1.5 py-0.2 font-semibold rounded border ${
+                <span className={`text-[10px] px-1.5 py-0.5 font-bold uppercase rounded border ${
                   isSuperAdmin 
                     ? 'bg-rose-500/20 text-rose-400 border-rose-500/30' 
                     : 'bg-blue-500/20 text-blue-400 border-blue-500/30'
                 }`}>
-                  {isSuperAdmin ? 'SUPER' : 'ADMIN'}
+                  {isSuperAdmin ? 'SUPER ADMIN' : (adminProfile?.role?.replace(/_/g, ' ') || 'STAFF')}
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 font-normal truncate max-w-[140px]">

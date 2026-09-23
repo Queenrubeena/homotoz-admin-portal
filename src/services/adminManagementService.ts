@@ -124,16 +124,53 @@ export async function syncSuperAdminRecord(firebaseUid: string, email: string, d
 
         // Save to document keyed by firebaseUid
         await setDoc(docRef, sanitizeForFirestore(updated), { merge: true });
+        await setDoc(doc(db, 'staff', firebaseUid), sanitizeForFirestore(updated), { merge: true }).catch(() => {});
 
         // If the old doc ID was different, clean it up
         if (existingDoc.id !== firebaseUid) {
           try {
             await deleteDoc(doc(db, ADMIN_COLLECTIONS.ADMIN_USERS, existingDoc.id));
+            await deleteDoc(doc(db, 'staff', existingDoc.id)).catch(() => {});
           } catch (delErr) {
             console.warn('Old staff document cleanup notice:', delErr);
           }
         }
         return updated;
+      }
+
+      // Check if a staff record was pre-created in 'staff' collection with matching email
+      try {
+        const staffColRef = collection(db, 'staff');
+        const staffEmailQuery = query(staffColRef, where('email', '==', cleanEmail));
+        const staffQuerySnap = await getDocs(staffEmailQuery);
+
+        if (!staffQuerySnap.empty) {
+          const staffExistingDoc = staffQuerySnap.docs[0];
+          const existing = staffExistingDoc.data() as any;
+          const storedRole = existing.role || 'SUPPORT_STAFF';
+          const storedStatus = existing.status || 'active';
+          const storedPermissions = existing.permissions || getDefaultPermissionsForRole(storedRole);
+
+          const updated: AdminUserRecord = {
+            ...existing,
+            uid: firebaseUid,
+            email: cleanEmail || existing.email,
+            name: displayName || existing.name || existing.displayName || cleanEmail.split('@')[0],
+            displayName: displayName || existing.displayName || existing.name || cleanEmail.split('@')[0],
+            role: storedRole,
+            permissions: storedPermissions,
+            status: storedStatus,
+            lastLoginAt: now,
+            lastActiveAt: now,
+            updatedAt: now
+          };
+
+          await setDoc(docRef, sanitizeForFirestore(updated), { merge: true });
+          await setDoc(doc(db, 'staff', firebaseUid), sanitizeForFirestore(updated), { merge: true }).catch(() => {});
+          return updated;
+        }
+      } catch (staffLookupErr) {
+        console.warn('Staff collection lookup notice:', staffLookupErr);
       }
 
       // No record found, bootstrap profile
@@ -245,6 +282,7 @@ export async function saveAdminUserToFirestore(
 
   const docRef = doc(db, ADMIN_COLLECTIONS.ADMIN_USERS, uid);
   await setDoc(docRef, sanitizeForFirestore(record), { merge: true });
+  await setDoc(doc(db, 'staff', uid), sanitizeForFirestore(record), { merge: true }).catch(() => {});
 
   // Log to Audit Trail
   await logAuditEvent({
@@ -278,6 +316,10 @@ export async function updateStaffStatusInFirestore(
     status: newStatus,
     updatedAt: new Date().toISOString()
   });
+  await updateDoc(doc(db, 'staff', uid), {
+    status: newStatus,
+    updatedAt: new Date().toISOString()
+  }).catch(() => {});
 
   await logAuditEvent({
     actorUid: actorUser?.uid || 'SUPER_ADMIN',
@@ -305,6 +347,7 @@ export async function deleteStaffUserFromFirestore(
 
   const docRef = doc(db, ADMIN_COLLECTIONS.ADMIN_USERS, uid);
   await deleteDoc(docRef);
+  await deleteDoc(doc(db, 'staff', uid)).catch(() => {});
 
   await logAuditEvent({
     actorUid: actorUser?.uid || 'SUPER_ADMIN',

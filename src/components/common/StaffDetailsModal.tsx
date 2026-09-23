@@ -309,7 +309,7 @@ export const StaffDetailsModal: React.FC<StaffDetailsModalProps> = ({
             }`}
           >
             <Shield className="w-4 h-4" />
-            Portal Permissions ({grantedCount}/12 Modules)
+            Portal Permissions ({grantedCount}/{ALL_PERMISSION_MODULES.length} Modules)
           </button>
 
           <button
@@ -369,7 +369,7 @@ export const StaffDetailsModal: React.FC<StaffDetailsModalProps> = ({
                 <div className="p-4 rounded-xl bg-slate-950/50 border border-slate-800">
                   <div className="text-[11px] font-medium text-slate-400 uppercase tracking-wider mb-1">Portal Access Scope</div>
                   <div className="text-sm font-bold text-rose-400">
-                    {isSuper ? 'Full System Access' : `${grantedCount} of 12 Modules`}
+                    {isSuper ? 'Full System Access' : `${grantedCount} of ${ALL_PERMISSION_MODULES.length} Modules`}
                   </div>
                   <div className="text-[11px] text-slate-400 mt-0.5">
                     {user.status === 'active' ? 'Authorized to operate' : 'Access blocked'}

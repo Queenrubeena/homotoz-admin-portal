@@ -36,6 +36,25 @@ const AdminPortalContent: React.FC = () => {
   const [isHeaderAddProductOpen, setIsHeaderAddProductOpen] = useState(false);
   const [isHeaderNewOrderOpen, setIsHeaderNewOrderOpen] = useState(false);
 
+  // Auto-redirect to first accessible section if current section is restricted on login/role change
+  React.useEffect(() => {
+    if (!isAuthReady || isAuthLoading) return;
+    const requiredModule = mapNavigationSectionToModule(activeSection);
+    if (requiredModule && !hasPermission(requiredModule, 'view')) {
+      if (hasPermission('dashboard', 'view')) {
+        setActiveSection('Dashboard');
+      } else if (hasPermission('orders', 'view')) {
+        setActiveSection('Orders');
+      } else if (hasPermission('payments', 'view')) {
+        setActiveSection('Payments');
+      } else if (hasPermission('audit_logs', 'view')) {
+        setActiveSection('Audit Logs');
+      } else if (hasPermission('products', 'view')) {
+        setActiveSection('Products');
+      }
+    }
+  }, [activeSection, hasPermission, isAuthReady, isAuthLoading, setActiveSection]);
+
   const handleOpenAddProduct = () => {
     setIsHeaderAddProductOpen(true);
   };

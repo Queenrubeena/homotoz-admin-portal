@@ -23,6 +23,7 @@ import { useCatalogReadiness, isItemMissingPrice, isItemMissingImage, isItemMiss
 import { ProteqCatalogImportModal } from '../products/ProteqCatalogImportModal';
 import { AudioDoorPhoneCatalogImportModal } from '../products/AudioDoorPhoneCatalogImportModal';
 import { CpPlusVariantManagement } from '../products/CpPlusVariantManagement';
+import { CctvFormFactorManagement } from '../products/CctvFormFactorManagement';
 import { ProteqCatalogItemTemplate } from '../../data/cctvCatalogPresets';
 import { 
   RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS,
@@ -98,7 +99,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const canEditProduct = isSuperAdmin || hasPermission('products', 'edit') || hasPermission('products', 'create');
 
   // Filter and Layout States
-  const [catalogActiveTab, setCatalogActiveTab] = useState<'ALL' | 'CP_PLUS_2_4_MP'>('ALL');
+  const [catalogActiveTab, setCatalogActiveTab] = useState<'ALL' | 'CP_PLUS_2_4_MP' | 'CCTV_FORM_FACTORS'>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedCCTVGroup, setSelectedCCTVGroup] = useState<'ALL' | CCTVItemGroup>('ALL');
   const [selectedBrand, setSelectedBrand] = useState<string>('All');
@@ -457,6 +458,22 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             <span>Sync Proteq Catalog</span>
           </button>
 
+          {/* CCTV Form Factor Management (Bullet & Dome) */}
+          <button
+            type="button"
+            onClick={() => setCatalogActiveTab(catalogActiveTab === 'CCTV_FORM_FACTORS' ? 'ALL' : 'CCTV_FORM_FACTORS')}
+            id="btn-cctv-form-factors"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer shadow-2xs ${
+              catalogActiveTab === 'CCTV_FORM_FACTORS'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-blue-600/30'
+                : 'bg-gradient-to-r from-emerald-50 to-teal-50 hover:from-emerald-100 hover:to-teal-100 text-emerald-800 border-emerald-200'
+            }`}
+            title="Manage Bullet and Dome Form Factors across Proteq, CP Plus, and Hikvision"
+          >
+            <Camera className="w-4 h-4 text-emerald-600" />
+            <span>Form Factors (Bullet / Dome)</span>
+          </button>
+
           {/* CP Plus 2.4 MP Variant Management */}
           <button
             type="button"
@@ -470,7 +487,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             title="Manage CP Plus 2.4 MP fixed variants (Basic, Mic, Colour View + Mic)"
           >
             <Video className="w-4 h-4 text-blue-600" />
-            <span>CP Plus 2.4 MP (3)</span>
+            <span>CP Plus 2.4 MP</span>
           </button>
 
           {/* Manage Brands */}
@@ -501,7 +518,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       </div>
 
       {/* CATALOG VIEW NAVIGATION TABS */}
-      <div className="flex items-center gap-2 border-b border-slate-200/80 pb-2">
+      <div className="flex items-center gap-2 border-b border-slate-200/80 pb-2 flex-wrap">
         <button
           type="button"
           onClick={() => setCatalogActiveTab('ALL')}
@@ -524,6 +541,27 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
         <button
           type="button"
+          onClick={() => setCatalogActiveTab('CCTV_FORM_FACTORS')}
+          id="tab-cctv-form-factors"
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            catalogActiveTab === 'CCTV_FORM_FACTORS'
+              ? 'bg-emerald-600 text-white shadow-xs shadow-emerald-600/25'
+              : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
+          }`}
+        >
+          <Camera className="w-4 h-4" />
+          <span>CCTV Form Factors (Bullet / Dome)</span>
+          <span
+            className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+              catalogActiveTab === 'CCTV_FORM_FACTORS' ? 'bg-emerald-500 text-white' : 'bg-emerald-100 text-emerald-800'
+            }`}
+          >
+            Proteq • CP Plus • Hikvision
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setCatalogActiveTab('CP_PLUS_2_4_MP')}
           id="tab-cpplus-24mp"
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
@@ -533,19 +571,21 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           }`}
         >
           <Video className="w-4 h-4" />
-          <span>CP Plus 2.4 MP Variants</span>
+          <span>CP Plus 2.4 MP</span>
           <span
             className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-bold ${
               catalogActiveTab === 'CP_PLUS_2_4_MP' ? 'bg-blue-500 text-white' : 'bg-blue-100 text-blue-800'
             }`}
           >
-            3 Variants (Fixed 2.4 MP)
+            3 Variants
           </span>
         </button>
       </div>
 
-      {catalogActiveTab === 'CP_PLUS_2_4_MP' ? (
-        <CpPlusVariantManagement onBack={() => setCatalogActiveTab('ALL')} />
+      {catalogActiveTab === 'CCTV_FORM_FACTORS' ? (
+        <CctvFormFactorManagement onBack={() => setCatalogActiveTab('ALL')} />
+      ) : catalogActiveTab === 'CP_PLUS_2_4_MP' ? (
+        <CctvFormFactorManagement initialBrand="CP Plus" onBack={() => setCatalogActiveTab('ALL')} />
       ) : (
         <>
           {/* CP Plus Quick Filter Banner */}
