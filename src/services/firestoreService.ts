@@ -60,7 +60,7 @@ import {
   INITIAL_TECHNICIANS,
   INITIAL_ORDERS
 } from '../data/mockData';
-import { RAW_PROTEQ_CCTV_MASTER_DEFINITIONS } from '../data/cctvCatalogPresets';
+import { RAW_PROTEQ_CCTV_MASTER_DEFINITIONS, RAW_CP_PLUS_2_4_MP_VARIANTS } from '../data/cctvCatalogPresets';
 import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../data/homeSecurityPresets';
 import { sanitizeFirestoreTimestamps, parseAnyDate } from '../utils/dateUtils';
 import { sanitizeForFirestore } from './adminManagementService';
@@ -3074,10 +3074,99 @@ export async function seedInitialProductsIfEmpty(): Promise<void> {
       await batch.commit();
       console.log('Catalog products successfully seeded into Cloud Firestore.');
     }
+
+    // Ensure CP Plus 2.4 MP variants and Brand exist in Firestore
+    await ensureCpPlusVariantsInFirestore();
   } catch (err) {
     console.warn('Notice seeding catalog products:', err);
   }
 }
+
+/**
+ * Ensures the 3 authoritative CP Plus 2.4 MP HD Camera variants (Basic, Mic, Colour View + Mic)
+ * and the 'brand-cp-plus' document exist in Firestore.
+ * Does not overwrite existing price or image edits made by Super Admin.
+ */
+export async function ensureCpPlusVariantsInFirestore(): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    let needsCommit = false;
+
+    // Check brand CP Plus
+    const brandRef = doc(db, COLLECTIONS.BRANDS, 'brand-cp-plus');
+    const brandSnap = await getDoc(brandRef);
+    if (!brandSnap.exists()) {
+      batch.set(brandRef, sanitizeForFirestore({
+        brandId: 'brand-cp-plus',
+        name: 'CP Plus',
+        category: 'CCTV',
+        categoryId: 'cat-cctv',
+        categoryIds: ['cat-cctv'],
+        active: true,
+        sortOrder: 2,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }), { merge: true });
+      needsCommit = true;
+    }
+
+    // Check each of the 3 variants
+    for (const item of RAW_CP_PLUS_2_4_MP_VARIANTS) {
+      const docRef = doc(db, COLLECTIONS.PRODUCTS, item.productId);
+      const docSnap = await getDoc(docRef);
+      if (!docSnap.exists()) {
+        const finalPrice = Math.round(item.basePrice + (item.basePrice * 18) / 100);
+        const formatted = formatProductToFirestore({
+          productId: item.productId,
+          id: item.productId,
+          categoryId: 'cat-cctv',
+          categoryName: 'CCTV',
+          category: 'CCTV',
+          itemType: item.itemType,
+          productType: item.cameraType,
+          subCategory: item.cameraType,
+          cameraType: item.cameraType,
+          resolution: item.resolution,
+          indoorOutdoor: item.indoorOutdoor,
+          cameraStyle: item.cameraStyle,
+          brand: item.brand,
+          brandId: 'brand-cp-plus',
+          model: item.model,
+          variant: item.variant,
+          name: item.name,
+          productName: item.name,
+          specification: item.specifications,
+          specifications: item.specifications,
+          description: item.description,
+          basePrice: item.basePrice,
+          price: item.basePrice,
+          unitType: item.unitType,
+          gstRate: 18,
+          gstPercent: 18,
+          finalPrice: finalPrice,
+          finalCustomerPrice: finalPrice,
+          imageUrl: item.imageUrl,
+          active: true,
+          isActive: true,
+          stock: 20,
+          currentStock: 20,
+          minStockLevel: 5,
+          stockStatus: 'In Stock'
+        });
+        batch.set(docRef, sanitizeForFirestore(formatted), { merge: true });
+        needsCommit = true;
+      }
+    }
+
+    if (needsCommit) {
+      await batch.commit();
+      console.log('CP Plus 2.4 MP variants and brand verified/seeded into Firestore.');
+    }
+  } catch (err) {
+    console.warn('Notice ensuring CP Plus variants in Firestore:', err);
+  }
+}
+
 
 export function subscribeToAMCSubscriptions(
   onData: (subscriptions: AMCSubscription[]) => void,

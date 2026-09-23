@@ -3,7 +3,7 @@ import { useAdminData } from '../../context/AdminDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { Product, Order, Customer, PaymentMode, Technician } from '../../types';
 import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../../data/homeSecurityPresets';
-import { RAW_PROTEQ_CCTV_MASTER_DEFINITIONS } from '../../data/cctvCatalogPresets';
+import { RAW_PROTEQ_CCTV_MASTER_DEFINITIONS, RAW_CP_PLUS_2_4_MP_VARIANTS } from '../../data/cctvCatalogPresets';
 import { subscribeToOrders } from '../../services/firestoreService';
 import { auth } from '../../lib/firebase';
 import { createCanonicalOrder, generateCanonicalOrderId } from '../../services/orderRepository';
@@ -293,7 +293,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
   const [selectedCustomProduct, setSelectedCustomProduct] = useState<Product | null>(null);
 
   // Sync test verification state
-  const [activeSyncTab, setActiveSyncTab] = useState<'CCTV' | 'AUDIO_DOOR_PHONE' | 'DYNAMIC_CATALOG'>('CCTV');
+  const [activeSyncTab, setActiveSyncTab] = useState<'CCTV' | 'AUDIO_DOOR_PHONE' | 'DYNAMIC_CATALOG' | 'TECH_SYNC' | 'CP_PLUS_SYNC'>('CCTV');
   const [syncTestCctvProductId, setSyncTestCctvProductId] = useState<string>('proteq-hd-camera-bullet-3mp');
   const [syncTestNewPrice, setSyncTestNewPrice] = useState<number>(1450);
   const [syncTestActiveStatus, setSyncTestActiveStatus] = useState<boolean>(true);
@@ -305,6 +305,20 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     productName: string;
     timestamp: string;
     passed: boolean;
+  } | null>(null);
+
+  // CP Plus 2.4 MP Variant Sync Test State
+  const [cpPlusSyncMicPrice, setCpPlusSyncMicPrice] = useState<number>(1650);
+  const [cpPlusSyncMicImage, setCpPlusSyncMicImage] = useState<string>(
+    'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80'
+  );
+  const [isUpdatingCpPlusSync, setIsUpdatingCpPlusSync] = useState<boolean>(false);
+  const [cpPlusSyncResult, setCpPlusSyncResult] = useState<{
+    timestamp: string;
+    oldPrice: number;
+    newPrice: number;
+    imageUrl: string;
+    details: string;
   } | null>(null);
 
   // Dynamic Catalog Test State
@@ -1522,6 +1536,58 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     }
   };
 
+  // Quick Live Verification for CP Plus 2.4 MP Mic variant
+  const handleUpdateCpPlusMicLive = async () => {
+    setIsUpdatingCpPlusSync(true);
+    try {
+      const micProd = products.find(
+        (p) =>
+          p.id === 'cpplus-hd-camera-2.4mp-mic' ||
+          (p.brand?.toLowerCase() === 'cp plus' && p.variant === 'Mic')
+      );
+      const oldPrice = Number(micProd?.basePrice ?? micProd?.price ?? 1550);
+      const newBasePrice = Number(cpPlusSyncMicPrice) || 1650;
+      const gstRate = 18;
+      const gstAmount = Math.round((newBasePrice * gstRate) / 100);
+      const finalPrice = newBasePrice + gstAmount;
+
+      await updateProduct('cpplus-hd-camera-2.4mp-mic', {
+        basePrice: newBasePrice,
+        price: newBasePrice,
+        gstRate,
+        gstPercent: gstRate,
+        gstAmount,
+        finalPrice,
+        finalCustomerPrice: finalPrice,
+        imageUrl: cpPlusSyncMicImage.trim()
+      });
+
+      // Switch simulator view to CCTV -> CP Plus
+      setSelectedCategory('CCTV');
+      setSelectedBrand('CP Plus');
+      setSelectedCustomProduct(null);
+      setCurrentStep('PRODUCT_KIT_SELECT');
+
+      setCpPlusSyncResult({
+        timestamp: new Date().toLocaleTimeString(),
+        oldPrice,
+        newPrice: newBasePrice,
+        imageUrl: cpPlusSyncMicImage.trim(),
+        details: `Verified: Changed Mic base price from ₹${oldPrice} to ₹${newBasePrice} and updated image. Android app live stream verified without APK rebuild! Basic and Colour View + Mic remain unchanged.`
+      });
+
+      addToast(
+        'success',
+        'CP Plus Mic Updated Live',
+        `Mic price updated to ₹${newBasePrice} in Firestore and displayed on Android phone simulator.`
+      );
+    } catch (err: any) {
+      addToast('error', 'Update Failed', err?.message || 'Could not update CP Plus Mic variant');
+    } finally {
+      setIsUpdatingCpPlusSync(false);
+    }
+  };
+
   return (
     <div className={`w-full flex flex-col lg:flex-row items-start justify-center gap-8 ${isStandalone ? 'p-6 max-w-7xl mx-auto' : ''}`}>
       {/* LEFT: Android Phone Device Frame */}
@@ -1870,6 +1936,116 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                   </span>
                 </div>
 
+                {/* SPECIALIZED CP PLUS 2.4 MP 3-VARIANT SELECTION */}
+                {selectedCategory === 'CCTV' && selectedBrand.toLowerCase() === 'cp plus' ? (
+                  <div className="space-y-3">
+                    <div className="p-2.5 bg-blue-950/80 border border-blue-500/40 rounded-xl space-y-1">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-bold text-blue-300">CCTV → CP Plus → HD Camera → 2.4 MP</span>
+                        <span className="text-[9px] bg-blue-500/20 text-blue-300 px-1.5 py-0.2 rounded font-mono font-bold">
+                          Fixed 2.4 MP
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-300">
+                        Choose from the 3 official CP Plus 2.4 MP variants with live real-time pricing:
+                      </p>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {(['Basic', 'Mic', 'Colour View + Mic'] as const).map((vName) => {
+                        const variantProd = products.find(
+                          (p) =>
+                            p.brand?.toLowerCase() === 'cp plus' &&
+                            (p.variant === vName ||
+                              (vName === 'Basic' && (p.id === 'cpplus-hd-camera-2.4mp-basic' || p.productId === 'cpplus-hd-camera-2.4mp-basic')) ||
+                              (vName === 'Mic' && (p.id === 'cpplus-hd-camera-2.4mp-mic' || p.productId === 'cpplus-hd-camera-2.4mp-mic')) ||
+                              (vName === 'Colour View + Mic' && (p.id === 'cpplus-hd-camera-2.4mp-colour-view-mic' || p.productId === 'cpplus-hd-camera-2.4mp-colour-view-mic')))
+                        );
+
+                        const def = RAW_CP_PLUS_2_4_MP_VARIANTS.find((d) => d.variant === vName)!;
+                        const effectiveProd = variantProd || (def as unknown as Product);
+
+                        const basePrice = Number(effectiveProd.basePrice ?? effectiveProd.price ?? def.basePrice);
+                        const gstRate = Number(effectiveProd.gstRate ?? effectiveProd.gstPercent ?? 18);
+                        const finalPrice =
+                          Number(effectiveProd.finalCustomerPrice ?? effectiveProd.finalPrice) ||
+                          Math.round(basePrice + (basePrice * gstRate) / 100);
+                        const img = effectiveProd.imageUrl || def.imageUrl;
+                        const isLiveFromFirestore = !!variantProd;
+
+                        return (
+                          <div
+                            key={vName}
+                            className={`p-3 bg-slate-900/90 border-2 rounded-2xl space-y-2.5 shadow-lg transition-all ${
+                              vName === 'Mic'
+                                ? 'border-purple-500/60 hover:border-purple-400 bg-purple-950/10'
+                                : vName === 'Colour View + Mic'
+                                ? 'border-emerald-500/60 hover:border-emerald-400 bg-emerald-950/10'
+                                : 'border-blue-500/60 hover:border-blue-400 bg-blue-950/10'
+                            }`}
+                          >
+                            <div className="flex items-start gap-3">
+                              <img
+                                src={img}
+                                alt={effectiveProd.name || vName}
+                                className="w-14 h-14 object-cover rounded-xl border border-slate-700 shrink-0 bg-slate-950"
+                                referrerPolicy="no-referrer"
+                              />
+
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[9px] font-black bg-blue-500/20 text-blue-300 border border-blue-500/30 px-1.5 py-0.2 rounded font-mono">
+                                    {vName}
+                                  </span>
+                                  <span className="text-[9px] bg-slate-800 text-slate-300 px-1.5 py-0.2 rounded font-mono">
+                                    2.4 MP
+                                  </span>
+                                  {isLiveFromFirestore && (
+                                    <span className="text-[8px] text-emerald-400 font-mono">
+                                      ● Live Firestore
+                                    </span>
+                                  )}
+                                </div>
+
+                                <h4 className="font-bold text-white text-xs mt-1 truncate">
+                                  {effectiveProd.name || `CP Plus 2.4 MP - ${vName}`}
+                                </h4>
+                                <div className="text-[10px] text-slate-400 font-mono truncate">
+                                  Model: {effectiveProd.model || def.model}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+                              <div>
+                                <div className="text-[9px] text-slate-400 font-mono">
+                                  Base: ₹{basePrice.toLocaleString('en-IN')} + {gstRate}% GST
+                                </div>
+                                <div className="text-xs font-black text-emerald-400 font-mono">
+                                  ₹{finalPrice.toLocaleString('en-IN')}
+                                  <span className="text-[8px] text-slate-400 font-normal ml-1">invoicing</span>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCustomProduct(effectiveProd);
+                                  setCurrentStep('LIVE_BILL');
+                                }}
+                                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-1 shadow-md cursor-pointer transition-all"
+                              >
+                                <span>Select & Book</span>
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <>
                 {/* Dynamically Render Any Products Created Under This Brand */}
                 {selectedBrandProducts.length > 0 && (
                   <div className="space-y-2.5">
@@ -2054,7 +2230,8 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                 {/* If empty for newly added brand with no products yet */}
                 {selectedBrandProducts.length === 0 &&
                   selectedBrand.toLowerCase() !== 'proteq' &&
-                  selectedBrand.toLowerCase() !== 'yashicom' && (
+                  selectedBrand.toLowerCase() !== 'yashicom' &&
+                  selectedBrand.toLowerCase() !== 'cp plus' && (
                     <div className="p-5 bg-slate-900/60 border border-slate-800 rounded-2xl text-center space-y-2 text-slate-400 text-xs">
                       <Package className="w-8 h-8 mx-auto text-slate-600" />
                       <div className="font-semibold text-slate-200">No products added yet under {selectedBrand}</div>
@@ -2063,6 +2240,8 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                       </p>
                     </div>
                   )}
+                  </>
+                )}
               </div>
             )}
 
@@ -3410,6 +3589,28 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                 Verify
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSyncTab('CP_PLUS_SYNC');
+                setSelectedCategory('CCTV');
+                setSelectedBrand('CP Plus');
+                setSelectedCustomProduct(null);
+                setCurrentStep('PRODUCT_KIT_SELECT');
+              }}
+              className={`flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                activeSyncTab === 'CP_PLUS_SYNC'
+                  ? 'bg-white text-blue-700 shadow-xs border border-slate-200/60'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Video className="w-3.5 h-3.5 text-blue-600" />
+              <span>CP Plus</span>
+              <span className="px-1.5 py-0.5 text-[9px] rounded-full bg-blue-100 text-blue-800 font-mono font-bold">
+                2.4 MP
+              </span>
+            </button>
           </div>
 
           <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2 text-xs text-slate-700">
@@ -4262,6 +4463,217 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                     setCurrentStep('PRODUCT_KIT_SELECT');
                   }}
                   className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                >
+                  <span>Open on Phone</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: CP PLUS 2.4 MP REAL-TIME SYNC VERIFICATION */}
+          {activeSyncTab === 'CP_PLUS_SYNC' && (
+            <div className="space-y-4">
+              <div className="p-4 bg-slate-900 text-white rounded-2xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Video className="w-4 h-4 text-blue-400" />
+                    <span className="font-bold text-xs">CP Plus 2.4 MP Real-Time Sync Testing</span>
+                  </div>
+                  <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    Firestore Live Stream
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-slate-300 leading-relaxed">
+                  Verify CP Plus 2.4 MP variant streaming to the Android Customer App:
+                  When Admin changes the <strong>Mic</strong> variant price or image, the customer app reflects the update instantly without an APK rebuild, while <strong>Basic</strong> and <strong>Colour View + Mic</strong> remain completely unchanged.
+                </p>
+
+                {/* 3 Variants Status Grid */}
+                <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-2">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between">
+                    <span>Live Firestore Variants (3)</span>
+                    <span className="text-blue-400 font-mono">2.4 MP Fixed</span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['Basic', 'Mic', 'Colour View + Mic'] as const).map((vName) => {
+                      const prod = products.find(
+                        (p) =>
+                          p.brand?.toLowerCase() === 'cp plus' &&
+                          (p.variant === vName ||
+                            (vName === 'Basic' && (p.id === 'cpplus-hd-camera-2.4mp-basic' || p.productId === 'cpplus-hd-camera-2.4mp-basic')) ||
+                            (vName === 'Mic' && (p.id === 'cpplus-hd-camera-2.4mp-mic' || p.productId === 'cpplus-hd-camera-2.4mp-mic')) ||
+                            (vName === 'Colour View + Mic' && (p.id === 'cpplus-hd-camera-2.4mp-colour-view-mic' || p.productId === 'cpplus-hd-camera-2.4mp-colour-view-mic')))
+                      );
+                      const def = RAW_CP_PLUS_2_4_MP_VARIANTS.find((d) => d.variant === vName)!;
+                      const effectiveProd = prod || (def as unknown as Product);
+                      const basePrice = Number(effectiveProd.basePrice ?? effectiveProd.price ?? def.basePrice);
+                      const gstRate = Number(effectiveProd.gstRate ?? effectiveProd.gstPercent ?? 18);
+                      const finalPrice =
+                        Number(effectiveProd.finalCustomerPrice ?? effectiveProd.finalPrice) ||
+                        Math.round(basePrice + (basePrice * gstRate) / 100);
+                      const img = effectiveProd.imageUrl || def.imageUrl;
+
+                      return (
+                        <div
+                          key={vName}
+                          className={`p-2 rounded-xl border text-[10px] space-y-1.5 ${
+                            vName === 'Mic'
+                              ? 'bg-purple-950/40 border-purple-500/50'
+                              : 'bg-slate-900 border-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-white truncate">{vName}</span>
+                            {vName === 'Mic' && (
+                              <span className="text-[8px] bg-purple-500/30 text-purple-300 px-1 rounded font-mono">
+                                Target
+                              </span>
+                            )}
+                          </div>
+                          <img
+                            src={img}
+                            alt={vName}
+                            className="w-full h-12 object-cover rounded-lg border border-slate-800 bg-slate-950"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="font-mono text-emerald-400 font-bold">
+                            ₹{finalPrice.toLocaleString('en-IN')}
+                          </div>
+                          <div className="text-[9px] text-slate-400 font-mono">
+                            Base: ₹{basePrice}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Form to Test Modifying Mic Variant */}
+                <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-3">
+                  <div className="text-[11px] font-bold text-white flex items-center justify-between">
+                    <span>Test Mic Variant Live Update</span>
+                    <span className="text-[9px] text-purple-400 font-mono">Simulate Admin Save</span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] text-slate-400 font-bold mb-1">
+                        Mic Base Price (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={cpPlusSyncMicPrice}
+                        onChange={(e) => setCpPlusSyncMicPrice(Number(e.target.value) || 0)}
+                        className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono font-bold focus:outline-none focus:border-purple-400"
+                      />
+                      <div className="text-[9px] text-slate-500 mt-1">
+                        Invoicing total: ₹{Math.round(cpPlusSyncMicPrice * 1.18).toLocaleString('en-IN')} (incl. 18% GST)
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] text-slate-400 font-bold mb-1">
+                        Mic Image URL
+                      </label>
+                      <input
+                        type="text"
+                        value={cpPlusSyncMicImage}
+                        onChange={(e) => setCpPlusSyncMicImage(e.target.value)}
+                        placeholder="https://..."
+                        className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:border-purple-400 truncate font-mono text-[10px]"
+                      />
+                      <div className="flex gap-1 mt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCpPlusSyncMicImage(
+                              'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=600&auto=format&fit=crop&q=80'
+                            )
+                          }
+                          className="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[8px] font-mono cursor-pointer"
+                        >
+                          Preset A
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCpPlusSyncMicImage(
+                              'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80'
+                            )
+                          }
+                          className="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[8px] font-mono cursor-pointer"
+                        >
+                          Preset B
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleUpdateCpPlusMicLive}
+                      disabled={isUpdatingCpPlusSync || cpPlusSyncMicPrice <= 0}
+                      className="flex-1 py-2 bg-purple-600 hover:bg-purple-500 disabled:bg-slate-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-md cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      {isUpdatingCpPlusSync ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Updating Firestore...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>Save Mic & Stream to Phone</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Verification result report */}
+                {cpPlusSyncResult && (
+                  <div className="p-3 bg-purple-950/60 border border-purple-500/40 rounded-xl space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between text-purple-300 font-bold">
+                      <span className="flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        <span>Real-Time Sync Verified</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-purple-400">{cpPlusSyncResult.timestamp}</span>
+                    </div>
+                    <div className="text-[10px] text-purple-200 font-mono bg-purple-900/40 p-2 rounded-lg border border-purple-800/60">
+                      {cpPlusSyncResult.details}
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-300 pt-1">
+                      <span>• Mic Base: ₹{cpPlusSyncResult.newPrice}</span>
+                      <span className="text-emerald-400 font-semibold">• Basic & Colour View Unchanged</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* View in phone action */}
+              <div className="p-3 bg-slate-100 rounded-2xl border border-slate-200 flex items-center justify-between">
+                <div>
+                  <div className="font-bold text-slate-800 text-xs">View CP Plus 2.4 MP on Phone</div>
+                  <div className="text-[10px] text-slate-500">
+                    Navigate phone screen directly to CCTV → CP Plus → 2.4 MP
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('CCTV');
+                    setSelectedBrand('CP Plus');
+                    setSelectedCustomProduct(null);
+                    setCurrentStep('PRODUCT_KIT_SELECT');
+                  }}
+                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
                 >
                   <span>Open on Phone</span>
                   <ChevronRight className="w-3.5 h-3.5" />

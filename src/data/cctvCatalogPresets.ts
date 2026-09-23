@@ -401,3 +401,93 @@ export function getProteqCatalogPresets(
  */
 export const PROTEQ_CCTV_MASTER_PRESETS: ProteqCatalogItemTemplate[] = getProteqCatalogPresets();
 
+/**
+ * -------------------------------------------------------------------------
+ * CP PLUS 2.4 MP HD CAMERA VARIANT DEFINITIONS
+ * Authoritative master catalog items for CP Plus 2.4 MP HD Camera.
+ * 2.4 MP resolution is strictly fixed across all three variants:
+ * 1. Basic (Standard IR Night Vision)
+ * 2. Mic (Built-in Audio Pickup Microphone)
+ * 3. Colour View + Mic (24/7 Full Color Night Vision + Built-in Mic)
+ * -------------------------------------------------------------------------
+ */
+export interface CPPlus24MPVariantDefinition {
+  productId: string;
+  name: string;
+  itemType: CCTVItemGroup;
+  category: 'CCTV';
+  cameraType: CCTVCameraType;
+  resolution: '2.4 MP';
+  indoorOutdoor: 'Outdoor';
+  cameraStyle: 'Bullet';
+  brand: string;
+  brandId: string;
+  model: string;
+  variant: 'Basic' | 'Mic' | 'Colour View + Mic';
+  specifications: string;
+  description: string;
+  basePrice: number;
+  unitType: ProductUnitType;
+  imageUrl: string;
+}
+
+export const RAW_CP_PLUS_2_4_MP_VARIANTS: CPPlus24MPVariantDefinition[] = [
+  {
+    productId: 'cpplus-hd-camera-2.4mp-basic',
+    name: 'CP Plus 2.4 MP HD Camera - Basic',
+    itemType: 'CAMERA',
+    category: 'CCTV',
+    cameraType: 'HD Camera',
+    resolution: '2.4 MP',
+    indoorOutdoor: 'Outdoor',
+    cameraStyle: 'Bullet',
+    brand: 'CP Plus',
+    brandId: 'brand-cp-plus',
+    model: 'CP-USC-TA24L2',
+    variant: 'Basic',
+    specifications: '2.4 Megapixel Full HD 1080p Optical Sensor, Standard IR Night Vision up to 20m, Weatherproof Housing, Coaxial Video Output',
+    description: 'CP Plus 2.4 MP high definition outdoor/indoor surveillance camera (Basic IR Vision)',
+    basePrice: 1350,
+    unitType: 'Per Piece',
+    imageUrl: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=600&auto=format&fit=crop&q=80'
+  },
+  {
+    productId: 'cpplus-hd-camera-2.4mp-mic',
+    name: 'CP Plus 2.4 MP HD Camera - Mic',
+    itemType: 'CAMERA',
+    category: 'CCTV',
+    cameraType: 'HD Camera',
+    resolution: '2.4 MP',
+    indoorOutdoor: 'Outdoor',
+    cameraStyle: 'Bullet',
+    brand: 'CP Plus',
+    brandId: 'brand-cp-plus',
+    model: 'CP-USC-TA24L2-M',
+    variant: 'Mic',
+    specifications: '2.4 Megapixel Full HD 1080p Optical Sensor, Built-in High Sensitivity Audio Microphone, Audio Over Coax, IR Night Vision 20m',
+    description: 'CP Plus 2.4 MP surveillance camera with integrated audio pickup microphone for sound recording',
+    basePrice: 1550,
+    unitType: 'Per Piece',
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80'
+  },
+  {
+    productId: 'cpplus-hd-camera-2.4mp-colour-view-mic',
+    name: 'CP Plus 2.4 MP HD Camera - Colour View + Mic',
+    itemType: 'CAMERA',
+    category: 'CCTV',
+    cameraType: 'HD Camera',
+    resolution: '2.4 MP',
+    indoorOutdoor: 'Outdoor',
+    cameraStyle: 'Bullet',
+    brand: 'CP Plus',
+    brandId: 'brand-cp-plus',
+    model: 'CP-USC-TA24L2-CM',
+    variant: 'Colour View + Mic',
+    specifications: '2.4 Megapixel Optical Sensor, 24/7 Full Colour Night Vision with Warm Light LEDs, Built-in Audio Mic, IP67 Weatherproof',
+    description: 'CP Plus 2.4 MP premium full colour night vision camera with built-in microphone for round-the-clock color clarity',
+    basePrice: 1850,
+    unitType: 'Per Piece',
+    imageUrl: 'https://images.unsplash.com/photo-1580894732444-8ecded7900cd?w=600&auto=format&fit=crop&q=80'
+  }
+];
+

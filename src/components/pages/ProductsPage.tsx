@@ -22,6 +22,7 @@ import { CatalogReadinessAudit } from '../catalog/CatalogReadinessAudit';
 import { useCatalogReadiness, isItemMissingPrice, isItemMissingImage, isItemMissingCategoryOrVariant } from '../../hooks/useCatalogReadiness';
 import { ProteqCatalogImportModal } from '../products/ProteqCatalogImportModal';
 import { AudioDoorPhoneCatalogImportModal } from '../products/AudioDoorPhoneCatalogImportModal';
+import { CpPlusVariantManagement } from '../products/CpPlusVariantManagement';
 import { ProteqCatalogItemTemplate } from '../../data/cctvCatalogPresets';
 import { 
   RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS,
@@ -51,7 +52,8 @@ import {
   Database,
   Sparkles,
   Phone,
-  Percent
+  Percent,
+  Video
 } from 'lucide-react';
 
 const MAIN_CATEGORIES: ProductCategory[] = [
@@ -96,6 +98,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const canEditProduct = isSuperAdmin || hasPermission('products', 'edit') || hasPermission('products', 'create');
 
   // Filter and Layout States
+  const [catalogActiveTab, setCatalogActiveTab] = useState<'ALL' | 'CP_PLUS_2_4_MP'>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedCCTVGroup, setSelectedCCTVGroup] = useState<'ALL' | CCTVItemGroup>('ALL');
   const [selectedBrand, setSelectedBrand] = useState<string>('All');
@@ -117,7 +120,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   // Available brands list
   const allBrands = useMemo(() => {
-    const unique = Array.from(new Set(products.map((p) => p.brand).filter(Boolean)));
+    const unique = Array.from(new Set(['CP Plus', ...products.map((p) => p.brand).filter(Boolean)]));
     return ['All', ...unique.sort()];
   }, [products]);
 
@@ -454,6 +457,22 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             <span>Sync Proteq Catalog</span>
           </button>
 
+          {/* CP Plus 2.4 MP Variant Management */}
+          <button
+            type="button"
+            onClick={() => setCatalogActiveTab(catalogActiveTab === 'CP_PLUS_2_4_MP' ? 'ALL' : 'CP_PLUS_2_4_MP')}
+            id="btn-cpplus-variant-mgr"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer shadow-2xs ${
+              catalogActiveTab === 'CP_PLUS_2_4_MP'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-blue-600/30'
+                : 'bg-gradient-to-r from-blue-50 to-indigo-50 hover:from-blue-100 hover:to-indigo-100 text-blue-800 border-blue-200'
+            }`}
+            title="Manage CP Plus 2.4 MP fixed variants (Basic, Mic, Colour View + Mic)"
+          >
+            <Video className="w-4 h-4 text-blue-600" />
+            <span>CP Plus 2.4 MP (3)</span>
+          </button>
+
           {/* Manage Brands */}
           <button
             type="button"
@@ -480,6 +499,78 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           </button>
         </div>
       </div>
+
+      {/* CATALOG VIEW NAVIGATION TABS */}
+      <div className="flex items-center gap-2 border-b border-slate-200/80 pb-2">
+        <button
+          type="button"
+          onClick={() => setCatalogActiveTab('ALL')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            catalogActiveTab === 'ALL'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          <span>All Products Catalog</span>
+          <span
+            className={`px-1.5 py-0.2 rounded-md text-[10px] font-bold ${
+              catalogActiveTab === 'ALL' ? 'bg-slate-800 text-slate-200' : 'bg-slate-200 text-slate-700'
+            }`}
+          >
+            {products.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCatalogActiveTab('CP_PLUS_2_4_MP')}
+          id="tab-cpplus-24mp"
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            catalogActiveTab === 'CP_PLUS_2_4_MP'
+              ? 'bg-blue-600 text-white shadow-xs shadow-blue-600/25'
+              : 'text-slate-600 hover:bg-blue-50 hover:text-blue-700'
+          }`}
+        >
+          <Video className="w-4 h-4" />
+          <span>CP Plus 2.4 MP Variants</span>
+          <span
+            className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+              catalogActiveTab === 'CP_PLUS_2_4_MP' ? 'bg-blue-500 text-white' : 'bg-blue-100 text-blue-800'
+            }`}
+          >
+            3 Variants (Fixed 2.4 MP)
+          </span>
+        </button>
+      </div>
+
+      {catalogActiveTab === 'CP_PLUS_2_4_MP' ? (
+        <CpPlusVariantManagement onBack={() => setCatalogActiveTab('ALL')} />
+      ) : (
+        <>
+          {/* CP Plus Quick Filter Banner */}
+          {selectedBrand === 'CP Plus' && (
+            <div className="p-3.5 bg-blue-50/80 border border-blue-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-blue-900 animate-fadeIn">
+              <div className="flex items-center gap-2">
+                <span className="p-1.5 bg-blue-600 text-white rounded-lg">
+                  <Video className="w-4 h-4" />
+                </span>
+                <div>
+                  <div className="font-bold">Viewing CP Plus Catalog</div>
+                  <div className="text-[11px] text-blue-700">
+                    You can manage the 3 fixed 2.4 MP variants (Basic, Mic, Colour View + Mic) in the dedicated variant manager.
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCatalogActiveTab('CP_PLUS_2_4_MP')}
+                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 shadow-xs"
+              >
+                Open 3-Variant Manager
+              </button>
+            </div>
+          )}
 
       {/* Production Launch Catalog Readiness Audit */}
       <CatalogReadinessAudit
@@ -1250,6 +1341,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* ========================================================================= */}
