@@ -1,15 +1,22 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAdminData } from '../../context/AdminDataContext';
 import { useAuth } from '../../context/AuthContext';
-import { Product } from '../../types';
+import { Product, CCTVCameraType } from '../../types';
 import { 
-  RAW_CCTV_FORM_FACTOR_CATALOG, 
+  RAW_CCTV_FORM_FACTOR_CATALOG,
+  RAW_IP_CAMERA_CATALOG,
+  RAW_WIFI_CAMERA_CATALOG,
+  RAW_PTZ_CAMERA_CATALOG,
+  ALL_CCTV_CAMERA_CATALOG,
   CCTVFormFactorVariantDefinition, 
   CCTVBrandName, 
   CCTVFormFactor 
 } from '../../data/cctvCatalogPresets';
 import {
   Camera,
+  Network,
+  Wifi,
+  Compass,
   CheckCircle2,
   AlertCircle,
   Upload,
@@ -18,7 +25,6 @@ import {
   ArrowLeft,
   Loader2,
   Save,
-  RotateCcw,
   Check,
   Shield,
   Layers,
@@ -28,10 +34,15 @@ import {
   Mic,
   Eye,
   Sliders,
-  Maximize2
+  Maximize2,
+  Edit2,
+  DollarSign
 } from 'lucide-react';
 
+export type CCTVTabType = 'HD' | 'IP' | 'WiFi' | 'PTZ';
+
 interface CctvFormFactorManagementProps {
+  initialTab?: CCTVTabType;
   initialBrand?: CCTVBrandName;
   onBack?: () => void;
 }
@@ -43,11 +54,12 @@ interface FormFactorCardProps {
   onSaveVariant: (
     productId: string,
     updates: Partial<Product>,
-    imageFile?: File | null
+    imageFile?: File | null,
+    defFallback?: CCTVFormFactorVariantDefinition
   ) => Promise<void>;
 }
 
-const FormFactorCard: React.FC<FormFactorCardProps> = ({
+export const FormFactorCard: React.FC<FormFactorCardProps> = ({
   def,
   product,
   canEdit,
@@ -56,12 +68,21 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
   const currentProduct = product || (def as unknown as Product);
   const effectiveId = currentProduct.id || currentProduct.productId || def.productId;
 
-  // Local state
+  // Local form state
   const [productName, setProductName] = useState<string>(
     currentProduct.name || currentProduct.productName || def.name
   );
   const [model, setModel] = useState<string>(
     currentProduct.model || currentProduct.sku || def.model
+  );
+  const [resolution, setResolution] = useState<string>(
+    currentProduct.resolution || def.resolution || '2 MP'
+  );
+  const [variantName, setVariantName] = useState<string>(
+    currentProduct.variant || def.variant || ''
+  );
+  const [formFactorStyle, setFormFactorStyle] = useState<string>(
+    currentProduct.cameraStyle || def.cameraStyle || 'Bullet'
   );
   const [basePrice, setBasePrice] = useState<number>(
     Number(currentProduct.basePrice ?? currentProduct.price ?? def.basePrice)
@@ -77,6 +98,9 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
       : true
   );
 
+  // Edit Mode toggle
+  const [isEditingMode, setIsEditingMode] = useState<boolean>(false);
+
   // Image handling
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>(
@@ -90,11 +114,14 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Sync state if underlying Firestore product updates from real-time snapshot
+  // Sync state when underlying Firestore product updates from real-time snapshot
   useEffect(() => {
     if (product) {
       setProductName(product.name || product.productName || def.name);
       setModel(product.model || product.sku || def.model);
+      setResolution(product.resolution || def.resolution || '2 MP');
+      setVariantName(product.variant || def.variant || '');
+      setFormFactorStyle(product.cameraStyle || def.cameraStyle || 'Bullet');
       setBasePrice(Number(product.basePrice ?? product.price ?? def.basePrice));
       setGstRate(Number(product.gstRate ?? product.gstPercent ?? 18));
       setIsActive(
@@ -185,10 +212,13 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
         finalCustomerPrice: calculatedFinalPrice,
         active: isActive,
         isActive: isActive,
-        cameraStyle: def.cameraStyle,
-        resolution: def.resolution,
-        variant: def.variant,
+        cameraStyle: formFactorStyle,
+        resolution: resolution.trim(),
+        variant: variantName.trim(),
         brand: def.brand,
+        productType: def.cameraType,
+        cameraType: def.cameraType,
+        subCategory: def.cameraType,
         updatedAt: new Date().toISOString()
       };
 
@@ -196,16 +226,17 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
         updates.imageUrl = previewUrl;
       }
 
-      await onSaveVariant(effectiveId, updates, selectedFile);
+      await onSaveVariant(effectiveId, updates, selectedFile, def);
       setSelectedFile(null);
       setIsUrlMode(false);
       setImageUrlInput('');
       setFeedback({
         type: 'success',
-        message: `${def.cameraStyle} updated successfully! Live in Firestore.`
+        message: `${def.cameraType || 'Camera'} (${formFactorStyle || def.cameraStyle}) updated successfully! Live in Firestore.`
       });
+      setIsEditingMode(false);
     } catch (err: any) {
-      console.error(`Error saving ${def.cameraStyle}:`, err);
+      console.error(`Error saving ${def.name}:`, err);
       setFeedback({
         type: 'error',
         message: err?.message || 'Failed to save changes to Firestore. Please try again.'
@@ -215,53 +246,94 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
     }
   };
 
-  const isBullet = def.cameraStyle === 'Bullet';
+  const isBullet = formFactorStyle.toLowerCase().includes('bullet');
+  const isDome = formFactorStyle.toLowerCase().includes('dome');
+  const isPanTilt = formFactorStyle.toLowerCase().includes('tilt') || formFactorStyle.toLowerCase().includes('pt');
+  const isPtz = formFactorStyle.toLowerCase().includes('speed') || formFactorStyle.toLowerCase().includes('ptz') || def.cameraType === 'PTZ Camera';
+
+  const badgeColor = isBullet
+    ? 'bg-blue-100 text-blue-800 border-blue-300'
+    : isDome
+    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+    : isPanTilt
+    ? 'bg-purple-100 text-purple-800 border-purple-300'
+    : 'bg-amber-100 text-amber-800 border-amber-300';
+
+  const cardBorderColor = isBullet
+    ? 'border-blue-200/80 hover:border-blue-400'
+    : isDome
+    ? 'border-emerald-200/80 hover:border-emerald-400'
+    : isPanTilt
+    ? 'border-purple-200/80 hover:border-purple-400'
+    : 'border-amber-200/80 hover:border-amber-400';
 
   return (
     <div
-      className={`rounded-2xl border-2 transition-all p-4 bg-white shadow-xs flex flex-col justify-between ${
-        isBullet
-          ? 'border-blue-200/80 hover:border-blue-400'
-          : 'border-emerald-200/80 hover:border-emerald-400'
-      }`}
+      className={`rounded-2xl border-2 transition-all p-4.5 bg-white shadow-xs flex flex-col justify-between ${cardBorderColor}`}
     >
       <div className="space-y-3.5">
-        {/* Header Badge */}
+        {/* Header Badge & Edit Toggle */}
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <span
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold font-mono tracking-wider flex items-center gap-1 ${
-                isBullet
-                  ? 'bg-blue-100 text-blue-800 border border-blue-300'
-                  : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-              }`}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold font-mono tracking-wider flex items-center gap-1 border ${badgeColor}`}
             >
-              <Camera className="w-3.5 h-3.5" />
-              <span>{def.cameraStyle}</span>
+              {isPtz ? (
+                <Compass className="w-3.5 h-3.5" />
+              ) : isPanTilt ? (
+                <Wifi className="w-3.5 h-3.5" />
+              ) : isBullet ? (
+                <Camera className="w-3.5 h-3.5" />
+              ) : (
+                <VideoIcon className="w-3.5 h-3.5" />
+              )}
+              <span>{formFactorStyle || def.cameraStyle}</span>
             </span>
+
             <span className="text-[10px] text-slate-500 font-mono">
-              {isBullet ? 'Outdoor/Wall' : 'Indoor/Ceiling'}
+              {def.cameraType}
+            </span>
+
+            <span className="text-[10px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-mono font-bold">
+              {resolution}
             </span>
           </div>
 
-          <label className="flex items-center gap-2 cursor-pointer">
-            <span className="text-[10px] text-slate-500 font-semibold">
-              {isActive ? 'Active' : 'Inactive'}
-            </span>
-            <input
-              type="checkbox"
-              checked={isActive}
-              onChange={(e) => setIsActive(e.target.checked)}
-              disabled={!canEdit}
-              className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300 cursor-pointer disabled:opacity-50"
-            />
-          </label>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsEditingMode(!isEditingMode)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer border ${
+                isEditingMode
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+              }`}
+              title="Toggle Edit Controls"
+            >
+              <Edit2 className="w-3 h-3" />
+              <span>{isEditingMode ? 'Editing' : 'Edit'}</span>
+            </button>
+
+            <label className="flex items-center gap-1.5 cursor-pointer ml-1">
+              <span className="text-[10px] text-slate-500 font-semibold">
+                {isActive ? 'Active' : 'Inactive'}
+              </span>
+              <input
+                type="checkbox"
+                checked={isActive}
+                onChange={(e) => setIsActive(e.target.checked)}
+                disabled={!canEdit}
+                className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300 cursor-pointer disabled:opacity-50"
+              />
+            </label>
+          </div>
         </div>
 
         {/* Product Identity */}
         <div>
-          <div className="text-[10px] font-bold uppercase text-slate-400 font-mono tracking-wider">
-            {def.brand} • {def.resolution} • {def.variant}
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase text-slate-400 font-mono tracking-wider">
+            <span>{def.brand} • {resolution} • {variantName || def.variant}</span>
+            <span className="text-slate-400">ID: {effectiveId}</span>
           </div>
           <input
             type="text"
@@ -273,23 +345,23 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
           />
         </div>
 
-        {/* Image Preview & Controls */}
+        {/* Current Image & Upload Controls */}
         <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 space-y-2.5">
           <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
             <span className="flex items-center gap-1">
               <ImageIcon className="w-3.5 h-3.5 text-slate-500" />
-              <span>{def.cameraStyle} Image</span>
+              <span>Current Product Image</span>
             </span>
             {previewUrl && (
               <span className="text-[10px] text-emerald-600 font-medium">● Preview Ready</span>
             )}
           </div>
 
-          <div className="relative group rounded-xl overflow-hidden border border-slate-300 bg-slate-900 h-32 flex items-center justify-center">
+          <div className="relative group rounded-xl overflow-hidden border border-slate-300 bg-slate-900 h-36 flex items-center justify-center">
             {previewUrl ? (
               <img
                 src={previewUrl}
-                alt={`${def.brand} ${def.variant} ${def.cameraStyle}`}
+                alt={`${def.brand} ${def.variant} ${formFactorStyle}`}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 referrerPolicy="no-referrer"
               />
@@ -301,7 +373,7 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
             )}
 
             {canEdit && (
-              <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+              <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -330,6 +402,26 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
             onChange={handleFileChange}
           />
 
+          {/* Action buttons below image for touch / direct access */}
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="flex-1 py-1.5 px-2 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+            >
+              <Upload className="w-3 h-3 text-blue-600" />
+              <span>Change Image</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsUrlMode(!isUrlMode)}
+              className="py-1.5 px-2.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[10px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+            >
+              <ExternalLink className="w-3 h-3 text-slate-500" />
+              <span>{isUrlMode ? 'Close URL' : 'Image URL'}</span>
+            </button>
+          </div>
+
           {/* Direct URL input accordion */}
           {isUrlMode && (
             <div className="flex gap-1.5 pt-1">
@@ -357,11 +449,11 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
           )}
         </div>
 
-        {/* Pricing & SKU Controls */}
+        {/* Pricing & GST Controls */}
         <div className="grid grid-cols-2 gap-2 text-xs">
           <div>
             <label className="block text-[10px] font-bold text-slate-600 mb-1">
-              Base Price (₹)
+              Unit Base Price (₹)
             </label>
             <div className="relative">
               <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold font-mono">
@@ -389,7 +481,7 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
               disabled={!canEdit}
               className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-xl font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-500 text-xs"
             >
-              <option value="18">18% (Standard)</option>
+              <option value="18">18% (Standard CCTV)</option>
               <option value="12">12%</option>
               <option value="28">28%</option>
               <option value="0">0% (Nil)</option>
@@ -397,26 +489,42 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
           </div>
         </div>
 
-        {/* Model SKU */}
-        <div>
-          <label className="block text-[10px] font-bold text-slate-600 mb-1">
-            SKU / Model Number
-          </label>
-          <input
-            type="text"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            disabled={!canEdit}
-            placeholder="Model/SKU"
-            className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-xl font-mono text-slate-700 text-xs focus:outline-none focus:border-blue-500"
-          />
+        {/* Model SKU & Form Factor Spec */}
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <div>
+            <label className="block text-[10px] font-bold text-slate-600 mb-1">
+              SKU / Model Number
+            </label>
+            <input
+              type="text"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              disabled={!canEdit}
+              placeholder="Model/SKU"
+              className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-xl font-mono text-slate-700 text-xs focus:outline-none focus:border-blue-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-600 mb-1">
+              Form Factor
+            </label>
+            <input
+              type="text"
+              value={formFactorStyle}
+              onChange={(e) => setFormFactorStyle(e.target.value)}
+              disabled={!canEdit}
+              placeholder="e.g. Bullet / Dome / Speed Dome"
+              className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-xl font-mono text-slate-700 text-xs focus:outline-none focus:border-blue-500"
+            />
+          </div>
         </div>
 
         {/* Calculated Invoicing Price Bar */}
         <div className="p-2.5 bg-slate-900 text-white rounded-xl flex items-center justify-between text-xs">
           <div>
             <div className="text-[9px] text-slate-400 font-mono">
-              Invoicing (Base + {gstRate}% GST)
+              Customer Invoicing (Base + {gstRate}% GST)
             </div>
             <div className="text-sm font-black font-mono text-emerald-400">
               ₹{calculatedFinalPrice.toLocaleString('en-IN')}
@@ -446,27 +554,31 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
         )}
       </div>
 
-      {/* Action Button */}
+      {/* Save Changes Button */}
       <div className="pt-3 border-t border-slate-100 mt-3">
         <button
           type="button"
           onClick={handleSave}
           disabled={!canEdit || isSaving}
-          className={`w-full py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer disabled:cursor-not-allowed ${
+          className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer disabled:cursor-not-allowed ${
             isBullet
               ? 'bg-blue-600 hover:bg-blue-500 disabled:bg-slate-300 text-white'
-              : 'bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-300 text-white'
+              : isDome
+              ? 'bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-300 text-white'
+              : isPanTilt
+              ? 'bg-purple-600 hover:bg-purple-500 disabled:bg-slate-300 text-white'
+              : 'bg-amber-600 hover:bg-amber-500 disabled:bg-slate-300 text-white'
           }`}
         >
           {isSaving ? (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>Saving {def.cameraStyle}...</span>
+              <span>Saving Changes...</span>
             </>
           ) : (
             <>
               <Save className="w-3.5 h-3.5" />
-              <span>Save {def.cameraStyle}</span>
+              <span>Save Changes</span>
             </>
           )}
         </button>
@@ -475,49 +587,112 @@ const FormFactorCard: React.FC<FormFactorCardProps> = ({
   );
 };
 
+// Fallback VideoIcon
+const VideoIcon = ({ className }: { className?: string }) => (
+  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+  </svg>
+);
+
 export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> = ({
+  initialTab = 'HD',
   initialBrand = 'CP Plus',
   onBack
 }) => {
-  const { products, updateProduct, addToast } = useAdminData();
+  const { products, updateProduct, addProduct, addToast } = useAdminData();
   const { isSuperAdmin, hasPermission } = useAuth();
   const canEdit = isSuperAdmin || hasPermission('products', 'edit');
 
-  // Filter state
+  // Navigation Tab: HD | IP | WiFi | PTZ
+  const [selectedTab, setSelectedTab] = useState<CCTVTabType>(initialTab);
+
+  // Brand selection
   const [selectedBrand, setSelectedBrand] = useState<CCTVBrandName>(initialBrand);
   const [selectedResolution, setSelectedResolution] = useState<string>('ALL');
 
-  // Set default resolution when brand changes
-  useEffect(() => {
-    if (selectedBrand === 'CP Plus') {
-      setSelectedResolution('2.4 MP');
-    } else if (selectedBrand === 'Proteq') {
-      setSelectedResolution('3 MP');
-    } else if (selectedBrand === 'Hikvision') {
-      setSelectedResolution('2 MP');
+  // Map Tab to Canonical Camera Type
+  const currentCameraType: CCTVCameraType = useMemo(() => {
+    switch (selectedTab) {
+      case 'IP': return 'IP Camera';
+      case 'WiFi': return 'WiFi Camera';
+      case 'PTZ': return 'PTZ Camera';
+      case 'HD':
+      default:
+        return 'HD Camera';
     }
-  }, [selectedBrand]);
+  }, [selectedTab]);
 
-  // Save handler for a specific variant & form factor
+  // Adjust default resolution when brand or tab changes
+  useEffect(() => {
+    if (selectedTab === 'HD') {
+      if (selectedBrand === 'CP Plus') {
+        setSelectedResolution('2.4 MP');
+      } else if (selectedBrand === 'Proteq') {
+        setSelectedResolution('3 MP');
+      } else if (selectedBrand === 'Hikvision') {
+        setSelectedResolution('2 MP');
+      }
+    } else {
+      setSelectedResolution('ALL');
+    }
+  }, [selectedBrand, selectedTab]);
+
+  // Save handler for a variant or model
   const handleSaveVariant = async (
     productId: string,
     updates: Partial<Product>,
-    imageFile?: File | null
+    imageFile?: File | null,
+    defFallback?: CCTVFormFactorVariantDefinition
   ) => {
-    let finalImageUrl = updates.imageUrl;
+    const existsInLive = products.some(p => p.id === productId || p.productId === productId);
 
     if (imageFile) {
       try {
-        await updateProduct(productId, updates, imageFile);
+        if (existsInLive) {
+          await updateProduct(productId, updates, imageFile);
+        } else if (defFallback) {
+          const prodData: any = {
+            productId: productId,
+            productName: updates.productName || updates.name || defFallback.name,
+            name: updates.name || updates.productName || defFallback.name,
+            category: 'CCTV',
+            categoryName: 'CCTV',
+            categoryId: 'cat-cctv',
+            itemType: defFallback.itemType || 'CAMERA',
+            productType: defFallback.cameraType,
+            cameraType: defFallback.cameraType,
+            subCategory: defFallback.cameraType,
+            brand: defFallback.brand,
+            brandId: defFallback.brandId,
+            model: updates.model || defFallback.model,
+            variant: updates.variant || defFallback.variant,
+            resolution: updates.resolution || defFallback.resolution,
+            cameraStyle: updates.cameraStyle || defFallback.cameraStyle,
+            indoorOutdoor: defFallback.indoorOutdoor || 'Outdoor',
+            basePrice: Number(updates.basePrice ?? defFallback.basePrice),
+            price: Number(updates.price ?? updates.basePrice ?? defFallback.basePrice),
+            gstRate: Number(updates.gstRate ?? 18),
+            gstPercent: Number(updates.gstPercent ?? updates.gstRate ?? 18),
+            finalPrice: Number(updates.finalPrice ?? updates.finalCustomerPrice ?? Math.round(defFallback.basePrice * 1.18)),
+            finalCustomerPrice: Number(updates.finalCustomerPrice ?? updates.finalPrice ?? Math.round(defFallback.basePrice * 1.18)),
+            imageUrl: updates.imageUrl || defFallback.imageUrl || '',
+            description: defFallback.description || '',
+            active: updates.active !== undefined ? updates.active : true,
+            isActive: updates.isActive !== undefined ? updates.isActive : true,
+            unitType: defFallback.unitType || 'Per Piece',
+            ...updates
+          };
+          delete prodData.id;
+          await addProduct(prodData, imageFile);
+        }
         addToast(
           'success',
-          'Variant Form Factor Updated',
+          'Camera Updated',
           `${updates.name || productId} saved to Firestore.`
         );
         return;
       } catch (uploadErr: any) {
         console.warn('Firebase Storage direct upload notice:', uploadErr);
-        // If storage upload fails, fallback to Data URL
         const dataUrl = await new Promise<string>((resolve) => {
           const reader = new FileReader();
           reader.onload = (e) => resolve(e.target?.result as string);
@@ -527,18 +702,67 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
       }
     }
 
-    await updateProduct(productId, updates);
+    if (existsInLive) {
+      await updateProduct(productId, updates);
+    } else if (defFallback) {
+      const prodData: any = {
+        productId: productId,
+        productName: updates.productName || updates.name || defFallback.name,
+        name: updates.name || updates.productName || defFallback.name,
+        category: 'CCTV',
+        categoryName: 'CCTV',
+        categoryId: 'cat-cctv',
+        itemType: defFallback.itemType || 'CAMERA',
+        productType: defFallback.cameraType,
+        cameraType: defFallback.cameraType,
+        subCategory: defFallback.cameraType,
+        brand: defFallback.brand,
+        brandId: defFallback.brandId,
+        model: updates.model || defFallback.model,
+        variant: updates.variant || defFallback.variant,
+        resolution: updates.resolution || defFallback.resolution,
+        cameraStyle: updates.cameraStyle || defFallback.cameraStyle,
+        indoorOutdoor: defFallback.indoorOutdoor || 'Outdoor',
+        basePrice: Number(updates.basePrice ?? defFallback.basePrice),
+        price: Number(updates.price ?? updates.basePrice ?? defFallback.basePrice),
+        gstRate: Number(updates.gstRate ?? 18),
+        gstPercent: Number(updates.gstPercent ?? updates.gstRate ?? 18),
+        finalPrice: Number(updates.finalPrice ?? updates.finalCustomerPrice ?? Math.round(defFallback.basePrice * 1.18)),
+        finalCustomerPrice: Number(updates.finalCustomerPrice ?? updates.finalPrice ?? Math.round(defFallback.basePrice * 1.18)),
+        imageUrl: updates.imageUrl || defFallback.imageUrl || '',
+        description: defFallback.description || '',
+        active: updates.active !== undefined ? updates.active : true,
+        isActive: updates.isActive !== undefined ? updates.isActive : true,
+        unitType: defFallback.unitType || 'Per Piece',
+        ...updates
+      };
+      delete prodData.id;
+      await addProduct(prodData);
+    }
+
     addToast(
       'success',
-      'Variant Form Factor Updated',
+      'Camera Updated',
       `${updates.name || productId} saved to Firestore.`
     );
   };
 
-  // Filter definitions for the selected brand
+  // Get relevant presets for the selected camera category
+  const activeCatalogPresets = useMemo(() => {
+    switch (selectedTab) {
+      case 'IP': return RAW_IP_CAMERA_CATALOG;
+      case 'WiFi': return RAW_WIFI_CAMERA_CATALOG;
+      case 'PTZ': return RAW_PTZ_CAMERA_CATALOG;
+      case 'HD':
+      default:
+        return RAW_CCTV_FORM_FACTOR_CATALOG;
+    }
+  }, [selectedTab]);
+
+  // Filter presets for the selected brand
   const brandDefinitions = useMemo(() => {
-    return RAW_CCTV_FORM_FACTOR_CATALOG.filter((d) => d.brand === selectedBrand);
-  }, [selectedBrand]);
+    return activeCatalogPresets.filter((d) => d.brand === selectedBrand);
+  }, [activeCatalogPresets, selectedBrand]);
 
   // Distinct resolutions available for selected brand
   const availableResolutions = useMemo(() => {
@@ -547,13 +771,52 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
     return Array.from(set);
   }, [brandDefinitions]);
 
-  // Group definitions by (Resolution -> Variant)
-  // Each group will have exactly TWO definitions: Bullet and Dome
+  // Helper to find live Firestore product for a definition
+  const findProductForDef = (def: CCTVFormFactorVariantDefinition): Product | undefined => {
+    return products.find((p) => {
+      if (p.id === def.productId || p.productId === def.productId) return true;
+      if (def.legacyAliasIds && def.legacyAliasIds.some((alias) => p.id === alias || p.productId === alias)) {
+        return true;
+      }
+      return (
+        p.brand?.toLowerCase() === def.brand.toLowerCase() &&
+        p.resolution === def.resolution &&
+        p.variant === def.variant &&
+        p.cameraStyle?.toLowerCase() === def.cameraStyle.toLowerCase()
+      );
+    });
+  };
+
+  // Live Firestore counts per category tab
+  const categoryCounts = useMemo(() => {
+    const counts = { HD: 0, IP: 0, WiFi: 0, PTZ: 0 };
+    
+    // Check in live Firestore products
+    products.forEach((p) => {
+      if (p.category !== 'CCTV' && p.categoryName !== 'CCTV') return;
+      const t = (p.productType || p.cameraType || p.subCategory || '').toLowerCase();
+      if (t.includes('ip')) counts.IP++;
+      else if (t.includes('wifi') || t.includes('wireless')) counts.WiFi++;
+      else if (t.includes('ptz') || t.includes('speed dome')) counts.PTZ++;
+      else counts.HD++;
+    });
+
+    // Ensure at least preset count shown if Firestore not yet fully populated
+    counts.HD = Math.max(counts.HD, RAW_CCTV_FORM_FACTOR_CATALOG.length);
+    counts.IP = Math.max(counts.IP, RAW_IP_CAMERA_CATALOG.length);
+    counts.WiFi = Math.max(counts.WiFi, RAW_WIFI_CAMERA_CATALOG.length);
+    counts.PTZ = Math.max(counts.PTZ, RAW_PTZ_CAMERA_CATALOG.length);
+
+    return counts;
+  }, [products]);
+
+  // Grouping for HD & IP (Bullet & Dome pairs)
   interface VariantGroup {
     resolution: string;
     variant: string;
     bulletDef?: CCTVFormFactorVariantDefinition;
     domeDef?: CCTVFormFactorVariantDefinition;
+    otherDefs: CCTVFormFactorVariantDefinition[];
   }
 
   const variantGroups = useMemo(() => {
@@ -567,7 +830,8 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
       if (!map.has(key)) {
         map.set(key, {
           resolution: def.resolution,
-          variant: def.variant
+          variant: def.variant,
+          otherDefs: []
         });
       }
       const group = map.get(key)!;
@@ -575,28 +839,13 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
         group.bulletDef = def;
       } else if (def.cameraStyle === 'Dome') {
         group.domeDef = def;
+      } else {
+        group.otherDefs.push(def);
       }
     });
 
     return Array.from(map.values());
   }, [brandDefinitions, selectedResolution]);
-
-  // Helper to find live Firestore product for a definition
-  const findProductForDef = (def: CCTVFormFactorVariantDefinition): Product | undefined => {
-    return products.find((p) => {
-      if (p.id === def.productId || p.productId === def.productId) return true;
-      if (def.legacyAliasIds && def.legacyAliasIds.some((alias) => p.id === alias || p.productId === alias)) {
-        return true;
-      }
-      // Also match by attributes if ID differed
-      return (
-        p.brand?.toLowerCase() === def.brand.toLowerCase() &&
-        p.resolution === def.resolution &&
-        p.variant === def.variant &&
-        p.cameraStyle?.toLowerCase() === def.cameraStyle.toLowerCase()
-      );
-    });
-  };
 
   return (
     <div className="space-y-5 animate-fadeIn">
@@ -604,7 +853,7 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
       <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-blue-950 p-5 rounded-2xl border border-slate-700/80 shadow-lg text-white">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-mono text-blue-300">
+            <div className="flex items-center gap-2 text-xs font-mono text-blue-300 flex-wrap">
               {onBack && (
                 <button
                   type="button"
@@ -612,7 +861,7 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
                   className="flex items-center gap-1 hover:text-white transition-colors cursor-pointer mr-1"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back</span>
+                  <span>Back to All</span>
                 </button>
               )}
               <span>Products</span>
@@ -621,33 +870,75 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
               <ChevronRight className="w-3 h-3 text-slate-500" />
               <span className="text-white font-bold">{selectedBrand}</span>
               <ChevronRight className="w-3 h-3 text-slate-500" />
-              <span>HD Camera</span>
+              <span className="text-blue-300 font-bold">{currentCameraType}</span>
               <ChevronRight className="w-3 h-3 text-slate-500" />
-              <span className="text-emerald-400 font-bold">Bullet & Dome Form Factors</span>
+              <span className="text-emerald-400 font-bold">Image & Price Management</span>
             </div>
 
             <h1 className="text-lg md:text-xl font-black text-white flex items-center gap-2">
-              <Camera className="w-5 h-5 text-blue-400" />
-              <span>CCTV Catalog Management: Bullet & Dome Support</span>
+              {selectedTab === 'HD' && <Camera className="w-5 h-5 text-blue-400" />}
+              {selectedTab === 'IP' && <Network className="w-5 h-5 text-cyan-400" />}
+              {selectedTab === 'WiFi' && <Wifi className="w-5 h-5 text-purple-400" />}
+              {selectedTab === 'PTZ' && <Compass className="w-5 h-5 text-amber-400" />}
+              <span>CCTV Catalog Management: HD, IP, WiFi & PTZ Cameras</span>
             </h1>
 
             <p className="text-xs text-slate-300 max-w-3xl leading-relaxed">
-              Manage distinct images, prices, and SKUs for both <strong>Bullet</strong> and <strong>Dome</strong> form factors across Proteq, CP Plus, and Hikvision. Changes stream directly to Firestore and update the Android Customer App in real time without APK rebuilds.
+              SUPER_ADMIN manual controls for <strong>HD, IP, WiFi, and PTZ</strong> cameras across Proteq, CP Plus, and Hikvision. Update photos, pricing, and specs with direct Firestore sync and instant real-time reflection in the customer mobile app.
             </p>
           </div>
 
-          <div className="flex items-center gap-2 bg-slate-950/70 px-3 py-2 rounded-xl border border-slate-700/80 shrink-0">
+          <div className="flex items-center gap-2 bg-slate-950/70 px-3.5 py-2 rounded-xl border border-slate-700/80 shrink-0">
             <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
             <div className="text-xs font-mono">
-              <span className="text-slate-400">Catalog Engine: </span>
-              <span className="text-emerald-400 font-bold">Live Firestore /products</span>
+              <span className="text-slate-400">Live Catalog: </span>
+              <span className="text-emerald-400 font-bold">Firestore /products</span>
             </div>
           </div>
         </div>
 
+        {/* VISIBLE SECTIONS / TABS: HD | IP | WiFi | PTZ */}
+        <div className="mt-5 pt-4 border-t border-slate-700/60 flex flex-wrap items-center gap-2.5">
+          <span className="text-xs font-bold text-slate-400 uppercase tracking-wider font-mono mr-1">
+            Camera Type:
+          </span>
+          {[
+            { id: 'HD' as CCTVTabType, label: 'HD Camera', shortLabel: 'HD', icon: Camera, desc: 'Bullet & Dome' },
+            { id: 'IP' as CCTVTabType, label: 'IP Camera', shortLabel: 'IP', icon: Network, desc: 'PoE Network' },
+            { id: 'WiFi' as CCTVTabType, label: 'WiFi Camera', shortLabel: 'WiFi', icon: Wifi, desc: 'Wireless Smart' },
+            { id: 'PTZ' as CCTVTabType, label: 'PTZ Camera', shortLabel: 'PTZ', icon: Compass, desc: 'Speed Dome' }
+          ].map((tab) => {
+            const isCurrent = selectedTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                id={`tab-cctv-${tab.id.toLowerCase()}`}
+                onClick={() => setSelectedTab(tab.id)}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 border ${
+                  isCurrent
+                    ? 'bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-600/30'
+                    : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700/80 hover:text-white'
+                }`}
+              >
+                <tab.icon className="w-3.5 h-3.5" />
+                <span className="font-black">{tab.shortLabel}</span>
+                <span className="opacity-90 font-medium">({tab.label})</span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
+                    isCurrent ? 'bg-blue-900 text-blue-200' : 'bg-slate-900 text-slate-400'
+                  }`}
+                >
+                  {categoryCounts[tab.id]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* Brand Selector Tabs */}
-        <div className="mt-5 pt-4 border-t border-slate-700/60 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+        <div className="mt-4 pt-3 border-t border-slate-700/40 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider font-mono mr-1">
               Select Brand:
             </span>
@@ -658,33 +949,18 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
                 onClick={() => setSelectedBrand(brand)}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                   selectedBrand === brand
-                    ? 'bg-blue-600 text-white shadow-md'
+                    ? 'bg-emerald-600 text-white shadow-md'
                     : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 }`}
               >
                 <span>{brand}</span>
-                {brand === 'CP Plus' && (
-                  <span className="text-[10px] bg-blue-900/80 text-blue-200 px-1.5 rounded font-mono">
-                    2.4 MP
-                  </span>
-                )}
-                {brand === 'Proteq' && (
-                  <span className="text-[10px] bg-slate-700 text-slate-200 px-1.5 rounded font-mono">
-                    3 MP
-                  </span>
-                )}
-                {brand === 'Hikvision' && (
-                  <span className="text-[10px] bg-slate-700 text-slate-200 px-1.5 rounded font-mono">
-                    2 & 5 MP
-                  </span>
-                )}
               </button>
             ))}
           </div>
 
-          {/* Resolution Selector for Brand (Hikvision has 2MP and 5MP) */}
+          {/* Resolution Selector for Brand where multiple resolutions exist */}
           {availableResolutions.length > 1 && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-xs font-bold text-slate-400 font-mono">Resolution:</span>
               <button
                 type="button"
@@ -716,88 +992,120 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
         </div>
       </div>
 
-      {/* Instruction Note */}
-      <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-between text-xs text-blue-900">
+      {/* Category Info Header Banner */}
+      <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-blue-900">
         <div className="flex items-center gap-2">
           <Shield className="w-4 h-4 text-blue-600 shrink-0" />
           <span>
-            <strong>Data Isolation Rule:</strong> Modifying the <strong>Dome</strong> form factor image or price will NOT affect the <strong>Bullet</strong> document, and vice versa. Each has a stable, independent Firestore document ID.
+            {selectedTab === 'HD' && (
+              <><strong>HD Cameras:</strong> Separate photo and pricing management for <strong>Bullet</strong> (Outdoor) and <strong>Dome</strong> (Indoor) variants.</>
+            )}
+            {selectedTab === 'IP' && (
+              <><strong>IP Cameras:</strong> Full-resolution PoE network cameras with separate <strong>Bullet & Dome</strong> pricing and image management.</>
+            )}
+            {selectedTab === 'WiFi' && (
+              <><strong>WiFi Cameras:</strong> Wireless smart cameras with independent price, image, and active/inactive management per model.</>
+            )}
+            {selectedTab === 'PTZ' && (
+              <><strong>PTZ Speed Domes:</strong> Optical zoom commercial cameras with preserved PTZ pricing architecture and image editing.</>
+            )}
           </span>
         </div>
-        <span className="font-mono text-[11px] text-blue-700 bg-blue-100 px-2 py-0.5 rounded-md shrink-0">
-          merge: true safe
+        <span className="font-mono text-[11px] text-blue-700 bg-blue-100 px-2 py-0.5 rounded-md shrink-0 self-start sm:self-auto">
+          Firestore merge: true safe
         </span>
       </div>
 
-      {/* Variant Sections */}
-      <div className="space-y-6">
-        {variantGroups.map((group) => {
-          const groupKey = `${group.resolution} - ${group.variant}`;
-          return (
-            <div
-              key={groupKey}
-              className="bg-slate-50/70 border border-slate-200 rounded-2xl p-5 space-y-4 shadow-xs"
-            >
-              {/* Variant Group Header */}
-              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 bg-slate-900 text-white rounded-xl">
-                    {group.variant.includes('Mic') ? (
-                      <Mic className="w-4 h-4 text-purple-400" />
-                    ) : group.variant.includes('Colour') ? (
-                      <Sparkles className="w-4 h-4 text-emerald-400" />
-                    ) : (
-                      <Camera className="w-4 h-4 text-blue-400" />
-                    )}
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="font-black text-slate-900 text-sm md:text-base">
-                        {selectedBrand} {group.resolution} — {group.variant}
-                      </h2>
-                      <span className="text-[10px] font-mono font-bold bg-slate-200 text-slate-800 px-2 py-0.5 rounded-full">
-                        {group.resolution}
-                      </span>
+      {/* PRODUCT LISTING SECTION */}
+      {selectedTab === 'HD' || selectedTab === 'IP' ? (
+        // Bullet & Dome Pair Grid Layout for HD and IP Cameras
+        <div className="space-y-6">
+          {variantGroups.map((group) => {
+            const groupKey = `${group.resolution} - ${group.variant}`;
+            return (
+              <div
+                key={groupKey}
+                className="bg-slate-50/70 border border-slate-200 rounded-2xl p-5 space-y-4 shadow-xs"
+              >
+                {/* Variant Group Header */}
+                <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 bg-slate-900 text-white rounded-xl">
+                      {selectedTab === 'IP' ? (
+                        <Network className="w-4 h-4 text-cyan-400" />
+                      ) : group.variant.includes('Mic') ? (
+                        <Mic className="w-4 h-4 text-purple-400" />
+                      ) : group.variant.includes('Colour') ? (
+                        <Sparkles className="w-4 h-4 text-emerald-400" />
+                      ) : (
+                        <Camera className="w-4 h-4 text-blue-400" />
+                      )}
                     </div>
-                    <p className="text-[11px] text-slate-500">
-                      Configure separate pricing, photos, and SKUs for Bullet (Outdoor) and Dome (Indoor) form factors.
-                    </p>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="font-black text-slate-900 text-sm md:text-base">
+                          {selectedBrand} {group.resolution} — {group.variant}
+                        </h2>
+                        <span className="text-[10px] font-mono font-bold bg-slate-200 text-slate-800 px-2 py-0.5 rounded-full">
+                          {group.resolution}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Configure separate pricing, photos, and SKUs for Bullet (Outdoor) and Dome (Indoor) form factors.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="hidden sm:flex items-center gap-1.5 text-[10px] text-slate-500 font-mono">
+                    <span className="px-2 py-1 bg-white border border-slate-200 rounded-md">
+                      2 Form Factors
+                    </span>
                   </div>
                 </div>
 
-                <div className="hidden sm:flex items-center gap-1.5 text-[10px] text-slate-500 font-mono">
-                  <span className="px-2 py-1 bg-white border border-slate-200 rounded-md">
-                    2 Form Factors
-                  </span>
+                {/* Side-by-Side Grid: Bullet & Dome */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* 1. Bullet Card */}
+                  {group.bulletDef && (
+                    <FormFactorCard
+                      def={group.bulletDef}
+                      product={findProductForDef(group.bulletDef)}
+                      canEdit={canEdit}
+                      onSaveVariant={handleSaveVariant}
+                    />
+                  )}
+
+                  {/* 2. Dome Card */}
+                  {group.domeDef && (
+                    <FormFactorCard
+                      def={group.domeDef}
+                      product={findProductForDef(group.domeDef)}
+                      canEdit={canEdit}
+                      onSaveVariant={handleSaveVariant}
+                    />
+                  )}
                 </div>
               </div>
-
-              {/* Side-by-Side Grid: Bullet & Dome */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* 1. Bullet Card */}
-                {group.bulletDef && (
-                  <FormFactorCard
-                    def={group.bulletDef}
-                    product={findProductForDef(group.bulletDef)}
-                    canEdit={canEdit}
-                    onSaveVariant={handleSaveVariant}
-                  />
-                )}
-
-                {/* 2. Dome Card */}
-                {group.domeDef && (
-                  <FormFactorCard
-                    def={group.domeDef}
-                    product={findProductForDef(group.domeDef)}
-                    canEdit={canEdit}
-                    onSaveVariant={handleSaveVariant}
-                  />
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      ) : (
+        // Grid Layout for WiFi and PTZ Cameras (Single model cards)
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {brandDefinitions.map((def) => {
+            const liveProd = findProductForDef(def);
+            return (
+              <FormFactorCard
+                key={def.productId}
+                def={def}
+                product={liveProd}
+                canEdit={canEdit}
+                onSaveVariant={handleSaveVariant}
+              />
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

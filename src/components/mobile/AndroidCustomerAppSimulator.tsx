@@ -1,12 +1,16 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useAdminData } from '../../context/AdminDataContext';
 import { useAuth } from '../../context/AuthContext';
-import { Product, Order, Customer, PaymentMode, Technician } from '../../types';
+import { Product, Order, Customer, PaymentMode, Technician, CCTVCameraType } from '../../types';
 import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../../data/homeSecurityPresets';
 import { 
   RAW_PROTEQ_CCTV_MASTER_DEFINITIONS, 
   RAW_CP_PLUS_2_4_MP_VARIANTS, 
   RAW_CCTV_FORM_FACTOR_CATALOG,
+  RAW_IP_CAMERA_CATALOG,
+  RAW_WIFI_CAMERA_CATALOG,
+  RAW_PTZ_CAMERA_CATALOG,
+  ALL_CCTV_CAMERA_CATALOG,
   CCTVFormFactorVariantDefinition,
   CCTVBrandName
 } from '../../data/cctvCatalogPresets';
@@ -290,6 +294,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
   // Configurator options (CCTV Surveillance)
   const [cctvCameraQty, setCctvCameraQty] = useState<number>(4);
   const [selectedCctvCameraId, setSelectedCctvCameraId] = useState<string>('cpplus-hd-camera-2.4mp-basic-bullet');
+  const [selectedCctvCameraType, setSelectedCctvCameraType] = useState<CCTVCameraType>('HD Camera');
   const [selectedCctvResolution, setSelectedCctvResolution] = useState<string>('2.4 MP');
   const [cctvIncludeDvr, setCctvIncludeDvr] = useState<boolean>(true);
   const [cctvIncludePowerSupply, setCctvIncludePowerSupply] = useState<boolean>(true);
@@ -433,8 +438,9 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
 
     if (found) return found;
 
-    // Check RAW_CCTV_FORM_FACTOR_CATALOG
-    const ffDef = RAW_CCTV_FORM_FACTOR_CATALOG.find((d) => d.productId === selectedCctvCameraId);
+    // Check ALL_CCTV_CAMERA_CATALOG (HD, IP, WiFi, PTZ)
+    const ffDef = ALL_CCTV_CAMERA_CATALOG.find((d) => d.productId === selectedCctvCameraId) ||
+      RAW_CCTV_FORM_FACTOR_CATALOG.find((d) => d.productId === selectedCctvCameraId);
     if (ffDef) {
       return {
         id: ffDef.productId,
@@ -2085,22 +2091,53 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                   </span>
                 </div>
 
-                {/* ADVANCED CCTV FORM FACTOR SELECTION: PROTEQ, CP PLUS, HIKVISION */}
+                {/* ADVANCED CCTV FORM FACTOR & CAMERA SELECTION: PROTEQ, CP PLUS, HIKVISION (HD, IP, WIFI, PTZ) */}
                 {selectedCategory === 'CCTV' && ['cp plus', 'proteq', 'hikvision'].includes(selectedBrand.toLowerCase()) ? (
                   <div className="space-y-3">
+                    {/* Camera Type Navigation Selector: HD Camera | IP Camera | WiFi Camera | PTZ Camera */}
+                    <div className="flex items-center gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-xl">
+                      {(['HD Camera', 'IP Camera', 'WiFi Camera', 'PTZ Camera'] as CCTVCameraType[]).map((cType) => {
+                        const isCurrent = selectedCctvCameraType === cType;
+                        const shortName = cType.replace(' Camera', '');
+                        return (
+                          <button
+                            key={cType}
+                            type="button"
+                            onClick={() => {
+                              setSelectedCctvCameraType(cType);
+                              if (cType === 'HD Camera') {
+                                if (selectedBrand.toLowerCase() === 'cp plus') setSelectedCctvResolution('2.4 MP');
+                                else if (selectedBrand.toLowerCase() === 'proteq') setSelectedCctvResolution('3 MP');
+                                else if (selectedBrand.toLowerCase() === 'hikvision') setSelectedCctvResolution('2 MP');
+                              } else {
+                                setSelectedCctvResolution('ALL');
+                              }
+                            }}
+                            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer text-center ${
+                              isCurrent
+                                ? 'bg-blue-600 text-white shadow-xs'
+                                : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                            }`}
+                          >
+                            <span>{shortName}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     {/* Brand & Resolution Hierarchy Breadcrumb / Selector */}
                     <div className="p-3 bg-slate-900 border border-blue-500/40 rounded-2xl space-y-2">
                       <div className="flex items-center justify-between text-[10px]">
                         <span className="font-bold text-blue-300">
-                          CCTV → {selectedBrand} → HD Camera → {selectedCctvResolution}
+                          CCTV → {selectedBrand} → {selectedCctvCameraType} {selectedCctvResolution !== 'ALL' ? `→ ${selectedCctvResolution}` : ''}
                         </span>
                         <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded font-mono font-bold">
                           Live Firestore Catalog
                         </span>
                       </div>
 
-                      {/* Resolution Selector for Hikvision (2 MP vs 5 MP) */}
-                      {selectedBrand.toLowerCase() === 'hikvision' ? (
+                      {/* Resolution Selector for Hikvision HD Camera (2 MP vs 5 MP) */}
+                      {selectedCctvCameraType === 'HD Camera' && selectedBrand.toLowerCase() === 'hikvision' ? (
                         <div className="flex items-center justify-between pt-1 border-t border-slate-800">
                           <span className="text-[10px] text-slate-300 font-bold">Resolution:</span>
                           <div className="flex items-center gap-1.5">
@@ -2120,176 +2157,282 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                             ))}
                           </div>
                         </div>
-                      ) : (
-                        <div className="text-[10px] text-slate-400">
-                          {selectedBrand.toLowerCase() === 'cp plus' ? 'Fixed 2.4 MP Resolution' : '3 MP High-Definition Resolution'}
-                        </div>
-                      )}
+                      ) : null}
                     </div>
 
-                    {/* Variant Sections with Bullet and Dome Form Factors */}
+                    {/* Dynamic Variant & Model Cards based on selected Camera Type */}
                     {(() => {
-                      // Filter definitions for this brand & resolution
-                      const brandDefs = RAW_CCTV_FORM_FACTOR_CATALOG.filter(
-                        (d) =>
-                          d.brand.toLowerCase() === selectedBrand.toLowerCase() &&
-                          d.resolution === selectedCctvResolution
-                      );
+                      // Determine presets for active camera type
+                      const activePresets = 
+                        selectedCctvCameraType === 'IP Camera'
+                          ? RAW_IP_CAMERA_CATALOG
+                          : selectedCctvCameraType === 'WiFi Camera'
+                          ? RAW_WIFI_CAMERA_CATALOG
+                          : selectedCctvCameraType === 'PTZ Camera'
+                          ? RAW_PTZ_CAMERA_CATALOG
+                          : RAW_CCTV_FORM_FACTOR_CATALOG;
 
-                      // Unique variants list
-                      const uniqueVariants = Array.from(new Set(brandDefs.map((d) => d.variant)));
+                      // Filter definitions for this brand (& resolution if specified)
+                      const brandDefs = activePresets.filter((d) => {
+                        const matchBrand = d.brand.toLowerCase() === selectedBrand.toLowerCase();
+                        if (!matchBrand) return false;
+                        if (selectedCctvCameraType === 'HD Camera' && selectedBrand.toLowerCase() === 'hikvision' && selectedCctvResolution !== 'ALL') {
+                          return d.resolution === selectedCctvResolution;
+                        }
+                        return true;
+                      });
 
-                      return (
-                        <div className="space-y-3.5">
-                          {uniqueVariants.map((vName) => {
-                            const bulletDef = brandDefs.find((d) => d.variant === vName && d.cameraStyle === 'Bullet');
-                            const domeDef = brandDefs.find((d) => d.variant === vName && d.cameraStyle === 'Dome');
+                      // Helper to find live product in Firestore or fallback to preset definition
+                      const getEffectiveProduct = (def: CCTVFormFactorVariantDefinition) => {
+                        const live = products.find(
+                          (p) =>
+                            p.id === def.productId ||
+                            p.productId === def.productId ||
+                            (def.legacyAliasIds && def.legacyAliasIds.some((a) => p.id === a || p.productId === a)) ||
+                            (p.brand?.toLowerCase() === def.brand.toLowerCase() &&
+                              (p.resolution === def.resolution || !def.resolution) &&
+                              p.cameraStyle?.toLowerCase() === def.cameraStyle.toLowerCase() &&
+                              (p.variant === def.variant || p.model === def.model))
+                        );
+                        return live || (def as unknown as Product);
+                      };
 
-                            // Find live product in Firestore or fallback to definition
-                            const getEffectiveProduct = (def?: CCTVFormFactorVariantDefinition) => {
-                              if (!def) return null;
-                              const live = products.find(
-                                (p) =>
-                                  p.id === def.productId ||
-                                  p.productId === def.productId ||
-                                  (def.legacyAliasIds && def.legacyAliasIds.some((a) => p.id === a || p.productId === a)) ||
-                                  (p.brand?.toLowerCase() === def.brand.toLowerCase() &&
-                                    p.resolution === def.resolution &&
-                                    p.variant === def.variant &&
-                                    p.cameraStyle?.toLowerCase() === def.cameraStyle.toLowerCase())
+                      // For HD and IP: group by variant with Bullet & Dome form factors
+                      if (selectedCctvCameraType === 'HD Camera' || selectedCctvCameraType === 'IP Camera') {
+                        const uniqueVariants = Array.from(new Set(brandDefs.map((d) => d.variant)));
+
+                        return (
+                          <div className="space-y-3.5">
+                            {uniqueVariants.map((vName) => {
+                              const bulletDef = brandDefs.find((d) => d.variant === vName && d.cameraStyle === 'Bullet');
+                              const domeDef = brandDefs.find((d) => d.variant === vName && d.cameraStyle === 'Dome');
+
+                              const bulletProduct = bulletDef ? getEffectiveProduct(bulletDef) : null;
+                              const domeProduct = domeDef ? getEffectiveProduct(domeDef) : null;
+
+                              return (
+                                <div
+                                  key={vName}
+                                  className="bg-slate-900/90 border border-slate-700/80 rounded-2xl p-3 space-y-2.5 shadow-lg"
+                                >
+                                  {/* Variant Title */}
+                                  <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-[11px] font-black text-white">
+                                        {selectedBrand} {bulletDef?.resolution || domeDef?.resolution || ''} — {vName}
+                                      </span>
+                                    </div>
+                                    <span className="text-[9px] text-blue-300 font-mono bg-blue-950 px-1.5 py-0.5 rounded border border-blue-800">
+                                      Bullet & Dome Available
+                                    </span>
+                                  </div>
+
+                                  {/* Form Factor Options: Bullet & Dome */}
+                                  <div className="space-y-2">
+                                    {[
+                                      { style: 'Bullet' as const, def: bulletDef, prod: bulletProduct },
+                                      { style: 'Dome' as const, def: domeDef, prod: domeProduct }
+                                    ].map(({ style, def, prod }) => {
+                                      if (!def || !prod) return null;
+
+                                      const basePrice = Number(prod.basePrice ?? prod.price ?? def.basePrice);
+                                      const gstRate = Number(prod.gstRate ?? prod.gstPercent ?? 18);
+                                      const finalPrice =
+                                        Number(prod.finalCustomerPrice ?? prod.finalPrice) ||
+                                        Math.round(basePrice + (basePrice * gstRate) / 100);
+                                      const img = prod.imageUrl || def.imageUrl;
+                                      const isBullet = style === 'Bullet';
+                                      const isTargetCam = selectedCctvCameraId === prod.id || selectedCctvCameraId === def.productId;
+
+                                      return (
+                                        <div
+                                          key={style}
+                                          className={`p-2.5 rounded-xl border-2 transition-all space-y-2 ${
+                                            isTargetCam
+                                              ? 'border-blue-400 bg-blue-950/30'
+                                              : isBullet
+                                              ? 'border-slate-700 hover:border-blue-500/60 bg-slate-950/60'
+                                              : 'border-slate-700 hover:border-emerald-500/60 bg-slate-950/60'
+                                          }`}
+                                        >
+                                          <div className="flex items-start gap-2.5">
+                                            <img
+                                              src={img}
+                                              alt={`${def.brand} ${vName} ${style}`}
+                                              className="w-14 h-14 object-cover rounded-xl border border-slate-700 shrink-0 bg-slate-900"
+                                              referrerPolicy="no-referrer"
+                                            />
+
+                                            <div className="flex-1 min-w-0">
+                                              <div className="flex items-center gap-1.5 flex-wrap">
+                                                <span
+                                                  className={`text-[9px] font-black px-1.5 py-0.2 rounded font-mono ${
+                                                    isBullet
+                                                      ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                                                      : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                                  }`}
+                                                >
+                                                  {style} ({isBullet ? 'Outdoor' : 'Indoor'})
+                                                </span>
+                                                <span className="text-[9px] text-slate-400 font-mono">
+                                                  {def.resolution}
+                                                </span>
+                                                <span className="text-[8px] text-emerald-400 font-mono">
+                                                  ● Live
+                                                </span>
+                                              </div>
+
+                                              <h4 className="font-bold text-white text-xs mt-1 truncate">
+                                                {prod.name || `${def.brand} ${vName} ${style}`}
+                                              </h4>
+                                              <div className="text-[10px] text-slate-400 font-mono truncate">
+                                                Model: {prod.model || def.model}
+                                              </div>
+                                            </div>
+                                          </div>
+
+                                          <div className="flex items-center justify-between pt-1.5 border-t border-slate-800">
+                                            <div>
+                                              <div className="text-[9px] text-slate-400 font-mono">
+                                                Base: ₹{basePrice.toLocaleString('en-IN')} + {gstRate}% GST
+                                              </div>
+                                              <div className="text-xs font-black text-emerald-400 font-mono">
+                                                ₹{finalPrice.toLocaleString('en-IN')}
+                                                <span className="text-[8px] text-slate-400 font-normal ml-1">invoicing</span>
+                                              </div>
+                                            </div>
+
+                                            <div className="flex items-center gap-1.5">
+                                              {/* Configure in 4-Camera Kit */}
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setSelectedCctvCameraId(prod.id || def.productId);
+                                                  setSelectedKitType(`${selectedBrand} 4-Camera Kit (${vName} ${style})`);
+                                                  setSelectedCustomProduct(null);
+                                                  setCurrentStep('CONFIGURATOR');
+                                                }}
+                                                className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg text-[10px] flex items-center gap-1 shadow-md cursor-pointer transition-all"
+                                                title={`Configure 4-camera kit using ${style} camera`}
+                                              >
+                                                <span>4-Cam Kit</span>
+                                                <ChevronRight className="w-3 h-3" />
+                                              </button>
+
+                                              {/* Quick Direct Book */}
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setSelectedCustomProduct(prod);
+                                                  setCurrentStep('LIVE_BILL');
+                                                }}
+                                                className="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-lg text-[10px] flex items-center gap-1 border border-slate-700 cursor-pointer transition-all"
+                                                title={`Directly book 1 ${style} camera`}
+                                              >
+                                                <span>Direct Book</span>
+                                              </button>
+                                            </div>
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
                               );
-                              return live || (def as unknown as Product);
-                            };
+                            })}
+                          </div>
+                        );
+                      }
 
-                            const bulletProduct = getEffectiveProduct(bulletDef);
-                            const domeProduct = getEffectiveProduct(domeDef);
+                      // For WiFi and PTZ: render individual camera models
+                      return (
+                        <div className="space-y-3">
+                          {brandDefs.map((def) => {
+                            const prod = getEffectiveProduct(def);
+                            const basePrice = Number(prod.basePrice ?? prod.price ?? def.basePrice);
+                            const gstRate = Number(prod.gstRate ?? prod.gstPercent ?? 18);
+                            const finalPrice =
+                              Number(prod.finalCustomerPrice ?? prod.finalPrice) ||
+                              Math.round(basePrice + (basePrice * gstRate) / 100);
+                            const img = prod.imageUrl || def.imageUrl;
+                            const isTargetCam = selectedCctvCameraId === prod.id || selectedCctvCameraId === def.productId;
 
                             return (
                               <div
-                                key={vName}
-                                className="bg-slate-900/90 border border-slate-700/80 rounded-2xl p-3 space-y-2.5 shadow-lg"
+                                key={def.productId}
+                                className={`p-3 bg-slate-900/90 border-2 rounded-2xl space-y-2.5 shadow-lg transition-all ${
+                                  isTargetCam ? 'border-blue-400 bg-blue-950/40' : 'border-slate-700/80 hover:border-slate-600'
+                                }`}
                               >
-                                {/* Variant Title */}
-                                <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-[11px] font-black text-white">
-                                      {selectedBrand} {selectedCctvResolution} — {vName}
-                                    </span>
+                                <div className="flex items-start gap-2.5">
+                                  <img
+                                    src={img}
+                                    alt={prod.name || def.name}
+                                    className="w-14 h-14 object-cover rounded-xl border border-slate-700 shrink-0 bg-slate-900"
+                                    referrerPolicy="no-referrer"
+                                  />
+
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-[9px] font-black px-1.5 py-0.2 rounded font-mono bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                        {def.cameraStyle}
+                                      </span>
+                                      <span className="text-[9px] text-slate-400 font-mono">
+                                        {def.resolution}
+                                      </span>
+                                      <span className="text-[8px] text-emerald-400 font-mono">
+                                        ● Live
+                                      </span>
+                                    </div>
+
+                                    <h4 className="font-bold text-white text-xs mt-1 truncate">
+                                      {prod.name || def.name}
+                                    </h4>
+                                    <div className="text-[10px] text-slate-400 font-mono truncate">
+                                      Model: {prod.model || def.model}
+                                    </div>
                                   </div>
-                                  <span className="text-[9px] text-blue-300 font-mono bg-blue-950 px-1.5 py-0.5 rounded border border-blue-800">
-                                    Bullet & Dome Available
-                                  </span>
                                 </div>
 
-                                {/* Form Factor Options: Bullet & Dome */}
-                                <div className="space-y-2">
-                                  {[
-                                    { style: 'Bullet' as const, def: bulletDef, prod: bulletProduct },
-                                    { style: 'Dome' as const, def: domeDef, prod: domeProduct }
-                                  ].map(({ style, def, prod }) => {
-                                    if (!def || !prod) return null;
+                                <div className="flex items-center justify-between pt-1.5 border-t border-slate-800">
+                                  <div>
+                                    <div className="text-[9px] text-slate-400 font-mono">
+                                      Base: ₹{basePrice.toLocaleString('en-IN')} + {gstRate}% GST
+                                    </div>
+                                    <div className="text-xs font-black text-emerald-400 font-mono">
+                                      ₹{finalPrice.toLocaleString('en-IN')}
+                                      <span className="text-[8px] text-slate-400 font-normal ml-1">invoicing</span>
+                                    </div>
+                                  </div>
 
-                                    const basePrice = Number(prod.basePrice ?? prod.price ?? def.basePrice);
-                                    const gstRate = Number(prod.gstRate ?? prod.gstPercent ?? 18);
-                                    const finalPrice =
-                                      Number(prod.finalCustomerPrice ?? prod.finalPrice) ||
-                                      Math.round(basePrice + (basePrice * gstRate) / 100);
-                                    const img = prod.imageUrl || def.imageUrl;
-                                    const isBullet = style === 'Bullet';
-                                    const isTargetCam = selectedCctvCameraId === prod.id || selectedCctvCameraId === def.productId;
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedCctvCameraId(prod.id || def.productId);
+                                        setSelectedKitType(`${selectedBrand} Setup (${def.name})`);
+                                        setSelectedCustomProduct(null);
+                                        setCurrentStep('CONFIGURATOR');
+                                      }}
+                                      className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg text-[10px] flex items-center gap-1 shadow-md cursor-pointer transition-all"
+                                      title="Configure in quotation"
+                                    >
+                                      <span>Select Cam</span>
+                                      <ChevronRight className="w-3 h-3" />
+                                    </button>
 
-                                    return (
-                                      <div
-                                        key={style}
-                                        className={`p-2.5 rounded-xl border-2 transition-all space-y-2 ${
-                                          isTargetCam
-                                            ? 'border-blue-400 bg-blue-950/30'
-                                            : isBullet
-                                            ? 'border-slate-700 hover:border-blue-500/60 bg-slate-950/60'
-                                            : 'border-slate-700 hover:border-emerald-500/60 bg-slate-950/60'
-                                        }`}
-                                      >
-                                        <div className="flex items-start gap-2.5">
-                                          <img
-                                            src={img}
-                                            alt={`${def.brand} ${vName} ${style}`}
-                                            className="w-14 h-14 object-cover rounded-xl border border-slate-700 shrink-0 bg-slate-900"
-                                            referrerPolicy="no-referrer"
-                                          />
-
-                                          <div className="flex-1 min-w-0">
-                                            <div className="flex items-center gap-1.5 flex-wrap">
-                                              <span
-                                                className={`text-[9px] font-black px-1.5 py-0.2 rounded font-mono ${
-                                                  isBullet
-                                                    ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
-                                                    : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                                                }`}
-                                              >
-                                                {style} ({isBullet ? 'Outdoor' : 'Indoor'})
-                                              </span>
-                                              <span className="text-[9px] text-slate-400 font-mono">
-                                                {def.resolution}
-                                              </span>
-                                              <span className="text-[8px] text-emerald-400 font-mono">
-                                                ● Live
-                                              </span>
-                                            </div>
-
-                                            <h4 className="font-bold text-white text-xs mt-1 truncate">
-                                              {prod.name || `${def.brand} ${vName} ${style}`}
-                                            </h4>
-                                            <div className="text-[10px] text-slate-400 font-mono truncate">
-                                              Model: {prod.model || def.model}
-                                            </div>
-                                          </div>
-                                        </div>
-
-                                        <div className="flex items-center justify-between pt-1.5 border-t border-slate-800">
-                                          <div>
-                                            <div className="text-[9px] text-slate-400 font-mono">
-                                              Base: ₹{basePrice.toLocaleString('en-IN')} + {gstRate}% GST
-                                            </div>
-                                            <div className="text-xs font-black text-emerald-400 font-mono">
-                                              ₹{finalPrice.toLocaleString('en-IN')}
-                                              <span className="text-[8px] text-slate-400 font-normal ml-1">invoicing</span>
-                                            </div>
-                                          </div>
-
-                                          <div className="flex items-center gap-1.5">
-                                            {/* Configure in 4-Camera Kit */}
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setSelectedCctvCameraId(prod.id || def.productId);
-                                                setSelectedKitType(`${selectedBrand} 4-Camera Kit (${vName} ${style})`);
-                                                setSelectedCustomProduct(null);
-                                                setCurrentStep('CONFIGURATOR');
-                                              }}
-                                              className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg text-[10px] flex items-center gap-1 shadow-md cursor-pointer transition-all"
-                                              title={`Configure 4-camera kit using ${style} camera`}
-                                            >
-                                              <span>4-Cam Kit</span>
-                                              <ChevronRight className="w-3 h-3" />
-                                            </button>
-
-                                            {/* Quick Direct Book */}
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setSelectedCustomProduct(prod);
-                                                setCurrentStep('LIVE_BILL');
-                                              }}
-                                              className="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-lg text-[10px] flex items-center gap-1 border border-slate-700 cursor-pointer transition-all"
-                                              title={`Directly book 1 ${style} camera`}
-                                            >
-                                              <span>Direct Book</span>
-                                            </button>
-                                          </div>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedCustomProduct(prod);
+                                        setCurrentStep('LIVE_BILL');
+                                      }}
+                                      className="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-lg text-[10px] flex items-center gap-1 border border-slate-700 cursor-pointer transition-all"
+                                      title="Directly book this camera"
+                                    >
+                                      <span>Direct Book</span>
+                                    </button>
+                                  </div>
                                 </div>
                               </div>
                             );

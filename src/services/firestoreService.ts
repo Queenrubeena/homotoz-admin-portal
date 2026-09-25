@@ -63,7 +63,11 @@ import {
 import { 
   RAW_PROTEQ_CCTV_MASTER_DEFINITIONS, 
   RAW_CP_PLUS_2_4_MP_VARIANTS,
-  RAW_CCTV_FORM_FACTOR_CATALOG 
+  RAW_CCTV_FORM_FACTOR_CATALOG,
+  RAW_IP_CAMERA_CATALOG,
+  RAW_WIFI_CAMERA_CATALOG,
+  RAW_PTZ_CAMERA_CATALOG,
+  ALL_CCTV_CAMERA_CATALOG
 } from '../data/cctvCatalogPresets';
 import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../data/homeSecurityPresets';
 import { sanitizeFirestoreTimestamps, parseAnyDate } from '../utils/dateUtils';
@@ -3122,8 +3126,8 @@ export async function ensureCctvFormFactorCatalogInFirestore(): Promise<void> {
       }
     }
 
-    // 2. Ensure each CCTV Form Factor item exists in Firestore without overwriting custom edits
-    for (const item of RAW_CCTV_FORM_FACTOR_CATALOG) {
+    // 2. Ensure each CCTV Camera item (HD, IP, WiFi, PTZ) exists in Firestore without overwriting custom edits
+    for (const item of ALL_CCTV_CAMERA_CATALOG) {
       const docRef = doc(db, COLLECTIONS.PRODUCTS, item.productId);
       const docSnap = await getDoc(docRef);
 
@@ -3205,7 +3209,7 @@ export async function ensureCctvFormFactorCatalogInFirestore(): Promise<void> {
 
     if (needsCommit) {
       await batch.commit();
-      console.log('Expanded CCTV Form Factor catalog (Bullet/Dome) verified/seeded into Firestore.');
+      console.log('Expanded CCTV Camera catalog (HD, IP, WiFi, PTZ) verified/seeded into Firestore.');
     }
   } catch (err) {
     console.warn('Notice ensuring CCTV form factor catalog in Firestore:', err);
