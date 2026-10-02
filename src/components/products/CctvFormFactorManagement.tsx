@@ -627,8 +627,8 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
     if (selectedTab === 'HD') {
       if (selectedBrand === 'CP Plus') {
         setSelectedResolution('2.4 MP');
-      } else if (selectedBrand === 'Proteq') {
-        setSelectedResolution('3 MP');
+      } else if (selectedBrand === 'Prama') {
+        setSelectedResolution('2 MP');
       } else if (selectedBrand === 'Hikvision') {
         setSelectedResolution('2 MP');
       }
@@ -884,7 +884,7 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
             </h1>
 
             <p className="text-xs text-slate-300 max-w-3xl leading-relaxed">
-              SUPER_ADMIN manual controls for <strong>HD, IP, WiFi, and PTZ</strong> cameras across Proteq, CP Plus, and Hikvision. Update photos, pricing, and specs with direct Firestore sync and instant real-time reflection in the customer mobile app.
+              SUPER_ADMIN manual controls for <strong>HD, IP, WiFi, and PTZ</strong> cameras across Prama, CP Plus, and Hikvision. Update photos, pricing, and specs with direct Firestore sync and instant real-time reflection in the customer mobile app.
             </p>
           </div>
 
@@ -942,7 +942,7 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider font-mono mr-1">
               Select Brand:
             </span>
-            {(['CP Plus', 'Proteq', 'Hikvision'] as CCTVBrandName[]).map((brand) => (
+            {(['Prama', 'CP Plus', 'Hikvision'] as CCTVBrandName[]).map((brand) => (
               <button
                 key={brand}
                 type="button"

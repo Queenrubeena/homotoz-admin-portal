@@ -61,7 +61,7 @@ import {
   INITIAL_ORDERS
 } from '../data/mockData';
 import { 
-  RAW_PROTEQ_CCTV_MASTER_DEFINITIONS, 
+  RAW_PRAMA_CCTV_MASTER_DEFINITIONS, 
   RAW_CP_PLUS_2_4_MP_VARIANTS,
   RAW_CCTV_FORM_FACTOR_CATALOG,
   RAW_IP_CAMERA_CATALOG,
@@ -69,6 +69,7 @@ import {
   RAW_PTZ_CAMERA_CATALOG,
   ALL_CCTV_CAMERA_CATALOG
 } from '../data/cctvCatalogPresets';
+import { ALL_HDD_CATALOG } from '../data/hddCatalogPresets';
 import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../data/homeSecurityPresets';
 import { sanitizeFirestoreTimestamps, parseAnyDate } from '../utils/dateUtils';
 import { sanitizeForFirestore } from './adminManagementService';
@@ -241,6 +242,9 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
     finalPrice: finalPrice,
     finalCustomerPrice: Number(p.finalCustomerPrice ?? finalPrice),
     imageUrl: p.imageUrl || '',
+    imageUpdatedAt: p.imageUpdatedAt || (p.imageUrl ? (p.updatedAt || now) : ''),
+    capacity: p.capacity || '',
+    hddType: p.hddType || '',
     hasMissingImage: !p.imageUrl || p.imageUrl.trim() === '' || p.imageUrl.includes('placeholder') || p.imageUrl.includes('missing'),
     active: p.active !== undefined ? p.active : (p.isActive !== undefined ? p.isActive : true),
     isActive: p.active !== undefined ? p.active : (p.isActive !== undefined ? p.isActive : true),
@@ -348,6 +352,9 @@ export const normalizeProductFromFirestore = (docData: any, docId: string): Prod
     finalPrice: finalPrice,
     finalCustomerPrice: Number(docData.finalCustomerPrice ?? finalPrice),
     imageUrl: docData.imageUrl || '',
+    imageUpdatedAt: docData.imageUpdatedAt || '',
+    capacity: docData.capacity || '',
+    hddType: docData.hddType || '',
     hasMissingImage: !docData.imageUrl || String(docData.imageUrl).trim() === '' || String(docData.imageUrl).includes('placeholder'),
     description: docData.description || '',
     active: active,
@@ -2992,7 +2999,7 @@ export async function seedInitialProductsIfEmpty(): Promise<void> {
     if (snap.empty || !hasCctv || !hasHomeSec) {
       const batch = writeBatch(db);
       if (snap.empty || !hasCctv) {
-        for (const item of RAW_PROTEQ_CCTV_MASTER_DEFINITIONS) {
+        for (const item of RAW_PRAMA_CCTV_MASTER_DEFINITIONS) {
           const docRef = doc(db, COLLECTIONS.PRODUCTS, item.productId);
           const effectiveGst = item.itemType === 'INSTALLATION' ? 18 : 18;
           const finalPrice = Math.round(item.basePrice + (item.basePrice * effectiveGst) / 100);
@@ -3010,7 +3017,7 @@ export async function seedInitialProductsIfEmpty(): Promise<void> {
             indoorOutdoor: item.indoorOutdoor,
             cameraStyle: item.cameraStyle,
             brand: item.brand,
-            brandId: 'brand-proteq',
+            brandId: 'brand-prama',
             model: item.model,
             variant: item.variant,
             name: item.name,
@@ -3085,6 +3092,9 @@ export async function seedInitialProductsIfEmpty(): Promise<void> {
 
     // Ensure full CCTV Form Factor catalog (Proteq, CP Plus, Hikvision) and Brands exist in Firestore
     await ensureCctvFormFactorCatalogInFirestore();
+
+    // Ensure Surveillance HDD Catalog (Refurbished, WD, Seagate) exists in Firestore
+    await ensureHddCatalogInFirestore();
   } catch (err) {
     console.warn('Notice seeding catalog products:', err);
   }
@@ -3100,9 +3110,9 @@ export async function ensureCctvFormFactorCatalogInFirestore(): Promise<void> {
     const batch = writeBatch(db);
     let needsCommit = false;
 
-    // 1. Ensure all 3 CCTV Brands exist in Firestore
+    // 1. Ensure all 3 CCTV Brands exist in Firestore (Prama, CP Plus, Hikvision)
     const requiredBrands = [
-      { id: 'brand-proteq', name: 'Proteq', sortOrder: 1 },
+      { id: 'brand-prama', name: 'Prama', sortOrder: 1 },
       { id: 'brand-cp-plus', name: 'CP Plus', sortOrder: 2 },
       { id: 'brand-hikvision', name: 'Hikvision', sortOrder: 3 }
     ];
@@ -3124,6 +3134,79 @@ export async function ensureCctvFormFactorCatalogInFirestore(): Promise<void> {
         }), { merge: true });
         needsCommit = true;
       }
+    }
+
+    // 1.1 Migrate any legacy brand-proteq document to brand-prama and delete brand-proteq
+    try {
+      const proteqBrandRef = doc(db, COLLECTIONS.BRANDS, 'brand-proteq');
+      const proteqBrandSnap = await getDoc(proteqBrandRef);
+      if (proteqBrandSnap.exists()) {
+        batch.delete(proteqBrandRef);
+        needsCommit = true;
+      }
+    } catch (e) {
+      console.warn('Notice removing brand-proteq:', e);
+    }
+
+    // 1.2 Data Migration: Update any existing Firestore products using brand = "Proteq" to "Prama"
+    try {
+      const prodSnap = await getDocs(collection(db, COLLECTIONS.PRODUCTS));
+      for (const pDoc of prodSnap.docs) {
+        const p = pDoc.data();
+        const isProteq = 
+          (p.brand && String(p.brand).toLowerCase() === 'proteq') ||
+          (p.brandId && String(p.brandId).toLowerCase() === 'brand-proteq');
+
+        if (isProteq) {
+          const now = new Date().toISOString();
+          if (p.itemType === 'STORAGE' || p.category === 'STORAGE' || pDoc.id.includes('hdd')) {
+            const hddType = p.hddType || (pDoc.id.includes('wd') ? 'WD' : pDoc.id.includes('seagate') ? 'Seagate' : 'Refurbished');
+            batch.update(doc(db, COLLECTIONS.PRODUCTS, pDoc.id), {
+              brand: hddType,
+              brandId: `brand-${hddType.toLowerCase()}`,
+              hddType: hddType,
+              updatedAt: now
+            });
+            needsCommit = true;
+          } else {
+            const updates: Record<string, any> = {
+              brand: 'Prama',
+              brandId: 'brand-prama',
+              updatedAt: now
+            };
+            if (p.name && typeof p.name === 'string') {
+              updates.name = p.name.replace(/proteq/gi, (m: string) => m === 'PROTEQ' ? 'PRAMA' : 'Prama');
+            }
+            if (p.productName && typeof p.productName === 'string') {
+              updates.productName = p.productName.replace(/proteq/gi, (m: string) => m === 'PROTEQ' ? 'PRAMA' : 'Prama');
+            }
+            if (p.description && typeof p.description === 'string') {
+              updates.description = p.description.replace(/proteq/gi, 'Prama');
+            }
+            if (pDoc.id === 'proteq-hd-camera-bullet-3mp') {
+              updates.name = 'Prama 2 MP HD Camera - Colour View + Mic (Bullet)';
+              updates.productName = 'Prama 2 MP HD Camera - Colour View + Mic (Bullet)';
+              updates.resolution = '2 MP';
+              updates.variant = 'Colour View + Mic';
+              updates.model = 'PT-NC212B-CVM';
+              updates.cameraStyle = 'Bullet';
+              updates.indoorOutdoor = 'Outdoor';
+            } else if (pDoc.id === 'proteq-hd-camera-dome-3mp') {
+              updates.name = 'Prama 2 MP HD Camera - Colour View + Mic (Dome)';
+              updates.productName = 'Prama 2 MP HD Camera - Colour View + Mic (Dome)';
+              updates.resolution = '2 MP';
+              updates.variant = 'Colour View + Mic';
+              updates.model = 'PT-NC212D-CVM';
+              updates.cameraStyle = 'Dome';
+              updates.indoorOutdoor = 'Indoor';
+            }
+            batch.update(doc(db, COLLECTIONS.PRODUCTS, pDoc.id), updates);
+            needsCommit = true;
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Notice checking legacy Proteq products in Firestore:', e);
     }
 
     // 2. Ensure each CCTV Camera item (HD, IP, WiFi, PTZ) exists in Firestore without overwriting custom edits
@@ -3221,6 +3304,121 @@ export async function ensureCctvFormFactorCatalogInFirestore(): Promise<void> {
  */
 export async function ensureCpPlusVariantsInFirestore(): Promise<void> {
   return ensureCctvFormFactorCatalogInFirestore();
+}
+
+/**
+ * Ensures the 13 Surveillance HDD variants (Refurbished, WD, Seagate) exist in Firestore.
+ * CRITICAL RULES:
+ * - Preserves existing document IDs (e.g. proteq-hd-hdd-500gb, proteq-hd-hdd-1tb, etc.)
+ * - Zero duplicates
+ * - Uses setDoc with merge: true without overwriting custom prices, custom images, or active state
+ */
+export async function ensureHddCatalogInFirestore(): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    let needsCommit = false;
+
+    for (const item of ALL_HDD_CATALOG) {
+      const docRef = doc(db, COLLECTIONS.PRODUCTS, item.productId);
+      const docSnap = await getDoc(docRef);
+
+      if (!docSnap.exists()) {
+        // Inherit from legacy aliases if available
+        let inheritedBasePrice = item.basePrice;
+        let inheritedGst = item.gstRate;
+        let inheritedImageUrl = item.imageUrl;
+        let inheritedActive = item.active;
+
+        if (item.legacyAliasIds && item.legacyAliasIds.length > 0) {
+          for (const aliasId of item.legacyAliasIds) {
+            if (aliasId !== item.productId) {
+              const legacySnap = await getDoc(doc(db, COLLECTIONS.PRODUCTS, aliasId));
+              if (legacySnap.exists()) {
+                const legData = legacySnap.data();
+                if (legData?.basePrice || legData?.price) {
+                  inheritedBasePrice = Number(legData.basePrice ?? legData.price);
+                }
+                if (legData?.gstRate || legData?.gstPercent) {
+                  inheritedGst = Number(legData.gstRate ?? legData.gstPercent);
+                }
+                if (legData?.imageUrl) {
+                  inheritedImageUrl = String(legData.imageUrl);
+                }
+                if (legData?.active !== undefined) {
+                  inheritedActive = Boolean(legData.active);
+                }
+                break;
+              }
+            }
+          }
+        }
+
+        const finalPrice = Math.round(inheritedBasePrice + (inheritedBasePrice * inheritedGst) / 100);
+        const now = new Date().toISOString();
+        const formatted = formatProductToFirestore({
+          productId: item.productId,
+          id: item.productId,
+          categoryId: 'cat-cctv',
+          categoryName: 'CCTV',
+          category: 'CCTV',
+          itemType: 'STORAGE',
+          productType: 'STORAGE',
+          subCategory: 'STORAGE',
+          brand: item.brand,
+          brandId: item.brandId,
+          model: item.model,
+          variant: item.variant,
+          name: item.name,
+          productName: item.name,
+          capacity: item.capacity,
+          hddType: item.hddType,
+          sku: item.sku,
+          specification: item.specifications,
+          specifications: item.specifications,
+          description: item.description,
+          basePrice: inheritedBasePrice,
+          price: inheritedBasePrice,
+          unitType: item.unitType,
+          gstRate: inheritedGst,
+          gstPercent: inheritedGst,
+          finalPrice: finalPrice,
+          finalCustomerPrice: finalPrice,
+          imageUrl: inheritedImageUrl,
+          imageUpdatedAt: inheritedImageUrl ? now : '',
+          active: inheritedActive,
+          isActive: inheritedActive,
+          stock: 20,
+          currentStock: 20,
+          minStockLevel: 5,
+          stockStatus: 'In Stock'
+        });
+
+        batch.set(docRef, sanitizeForFirestore(formatted), { merge: true });
+        needsCommit = true;
+      } else {
+        // Doc exists: safely backfill capacity, hddType, and subCategory if missing without overwriting custom prices/images
+        const existing = docSnap.data();
+        const updatesToBackfill: Record<string, any> = {};
+        if (!existing.capacity) updatesToBackfill.capacity = item.capacity;
+        if (!existing.hddType) updatesToBackfill.hddType = item.hddType;
+        if (!existing.sku && item.sku) updatesToBackfill.sku = item.sku;
+        if (!existing.itemType) updatesToBackfill.itemType = 'STORAGE';
+        if (!existing.category) updatesToBackfill.category = 'CCTV';
+
+        if (Object.keys(updatesToBackfill).length > 0) {
+          batch.set(docRef, sanitizeForFirestore(updatesToBackfill), { merge: true });
+          needsCommit = true;
+        }
+      }
+    }
+
+    if (needsCommit) {
+      await batch.commit();
+      console.log('Surveillance HDD Catalog (13 variants) verified/seeded into Firestore.');
+    }
+  } catch (err) {
+    console.warn('Notice ensuring HDD catalog in Firestore:', err);
+  }
 }
 
 

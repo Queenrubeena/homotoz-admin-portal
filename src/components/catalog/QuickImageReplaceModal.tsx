@@ -150,7 +150,7 @@ export const QuickImageReplaceModal: React.FC<QuickImageReplaceModalProps> = ({
           <div className="flex-1 text-center sm:text-left">
             <h4 className="text-xs font-bold text-slate-900 line-clamp-1">{itemName}</h4>
             <p className="text-[11px] text-slate-500 font-mono mt-0.5">
-              Category: {item.category || 'Standard'} | Brand: {item.brand || 'Proteq'}
+              Category: {item.category || 'Standard'} | Brand: {item.brand === 'Proteq' ? 'Prama' : (item.brand || 'Prama')}
             </p>
             <p className="text-[11px] text-slate-600 mt-2">
               {selectedFile ? (

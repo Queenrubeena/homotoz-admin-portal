@@ -79,24 +79,43 @@ export const BrandManagementModal: React.FC<BrandManagementModalProps> = ({
     }
   }, [defaultCategory]);
 
-  // Filtered brands list
+  // Helper: HDD storage brands belong strictly to HDD catalog, never Camera Brand Management
+  const isHddBrand = (name?: string | null): boolean => {
+    if (!name) return false;
+    const lower = name.trim().toLowerCase();
+    return (
+      lower === 'wd' ||
+      lower === 'western digital' ||
+      lower === 'seagate' ||
+      lower === 'refurbished' ||
+      lower === 'refurbished hdd' ||
+      lower === 'brand-wd' ||
+      lower === 'brand-seagate' ||
+      lower === 'brand-refurbished'
+    );
+  };
+
+  // Filtered brands list (Excludes HDD storage brands from camera brand management and ensures Proteq is not listed)
   const filteredBrands = useMemo(() => {
-    return brands.filter((b) => {
-      const matchCat =
-        selectedTab === 'All' ||
-        b.category === selectedTab ||
-        (selectedTab ? b.categoryId === `cat-${selectedTab.toLowerCase().replace(/\s+/g, '')}` : false) ||
-        (selectedTab ? b.categoryIds?.includes(`cat-${selectedTab.toLowerCase().replace(/\s+/g, '')}`) : false);
+    return brands
+      .filter((b) => !isHddBrand(b.name) && !isHddBrand(b.brandId))
+      .filter((b) => (b.name || '').trim().toLowerCase() !== 'proteq' && (b.brandId || '').trim().toLowerCase() !== 'brand-proteq')
+      .filter((b) => {
+        const matchCat =
+          selectedTab === 'All' ||
+          b.category === selectedTab ||
+          (selectedTab ? b.categoryId === `cat-${selectedTab.toLowerCase().replace(/\s+/g, '')}` : false) ||
+          (selectedTab ? b.categoryIds?.includes(`cat-${selectedTab.toLowerCase().replace(/\s+/g, '')}`) : false);
 
-      const q = (searchQuery || '').trim().toLowerCase();
-      const matchQuery =
-        !q ||
-        (b.name ? b.name.toLowerCase().includes(q) : false) ||
-        (b.category ? b.category.toLowerCase().includes(q) : false) ||
-        (b.brandId ? b.brandId.toLowerCase().includes(q) : false);
+        const q = (searchQuery || '').trim().toLowerCase();
+        const matchQuery =
+          !q ||
+          (b.name ? b.name.toLowerCase().includes(q) : false) ||
+          (b.category ? b.category.toLowerCase().includes(q) : false) ||
+          (b.brandId ? b.brandId.toLowerCase().includes(q) : false);
 
-      return matchCat && matchQuery;
-    });
+        return matchCat && matchQuery;
+      });
   }, [brands, selectedTab, searchQuery]);
 
   // Compute product count per brand
@@ -142,6 +161,11 @@ export const BrandManagementModal: React.FC<BrandManagementModalProps> = ({
     const cleanName = brandName.trim();
     if (!cleanName) {
       setFormError('Please enter a valid brand name.');
+      return;
+    }
+
+    if (isHddBrand(cleanName)) {
+      setFormError(`"${cleanName}" belongs exclusively to the Surveillance HDD/Storage catalog and cannot be added as a Camera Brand.`);
       return;
     }
 
@@ -307,7 +331,7 @@ export const BrandManagementModal: React.FC<BrandManagementModalProps> = ({
                   required
                   value={brandName}
                   onChange={(e) => setBrandName(e.target.value)}
-                  placeholder="e.g. Proteq, CP Plus, Hikvision"
+                  placeholder="e.g. Prama, CP Plus, Hikvision"
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white"
                   autoFocus
                 />

@@ -543,11 +543,50 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
 
     // 1. Public catalog streams directly from Firestore
     const unsubProducts = subscribeToProducts((realtimeProducts) => {
-      setProducts(realtimeProducts || []);
+      const sanitized = (realtimeProducts || []).map((p) => {
+        if ((p.brand && p.brand.toLowerCase() === 'proteq') || (p.brandId && p.brandId.toLowerCase() === 'brand-proteq')) {
+          if (p.itemType === 'STORAGE' || p.category === 'STORAGE' || p.id?.includes('hdd')) {
+            const hddType = p.hddType || (p.id?.includes('wd') ? 'WD' : p.id?.includes('seagate') ? 'Seagate' : 'Refurbished');
+            return {
+              ...p,
+              brand: hddType,
+              brandId: `brand-${hddType.toLowerCase()}`,
+              hddType: hddType
+            };
+          }
+          return {
+            ...p,
+            brand: 'Prama',
+            brandId: 'brand-prama',
+            name: p.name?.replace(/proteq/gi, (m: string) => m === 'PROTEQ' ? 'PRAMA' : 'Prama') || p.name,
+            productName: p.productName?.replace(/proteq/gi, (m: string) => m === 'PROTEQ' ? 'PRAMA' : 'Prama') || p.productName,
+            description: p.description?.replace(/proteq/gi, 'Prama') || p.description
+          };
+        }
+        return p;
+      });
+      setProducts(sanitized);
     });
 
     const unsubBrands = subscribeToBrands((realtimeBrands) => {
-      setBrands(realtimeBrands || []);
+      const filtered = (realtimeBrands || []).filter(
+        (b) => (b.name || '').trim().toLowerCase() !== 'proteq' && (b.brandId || '').trim().toLowerCase() !== 'brand-proteq'
+      );
+      // Ensure Prama brand exists in list
+      if (!filtered.some((b) => (b.name || '').trim().toLowerCase() === 'prama' || b.brandId === 'brand-prama')) {
+        filtered.unshift({
+          brandId: 'brand-prama',
+          name: 'Prama',
+          category: 'CCTV',
+          categoryId: 'cat-cctv',
+          categoryIds: ['cat-cctv'],
+          active: true,
+          sortOrder: 1,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        } as any);
+      }
+      setBrands(filtered);
     });
 
     const unsubServices = subscribeToServices((realtimeServices) => {
@@ -931,6 +970,10 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
             active: active,
             isActive: active,
             sortOrder: updates.sortOrder !== undefined ? updates.sortOrder : p.sortOrder,
+            capacity: updates.capacity !== undefined ? updates.capacity : p.capacity,
+            hddType: updates.hddType !== undefined ? updates.hddType : p.hddType,
+            sku: updates.sku !== undefined ? updates.sku : p.sku,
+            imageUpdatedAt: finalImageUrl !== undefined ? new Date().toISOString() : (updates.imageUpdatedAt || p.imageUpdatedAt),
             updatedAt: new Date().toISOString()
           };
           updatedTarget = updated;

@@ -12,9 +12,9 @@ import {
 } from '../../types';
 import { Modal } from '../common/Modal';
 import { 
-  getProteqCatalogPresets, 
+  getPramaCatalogPresets, 
   getGstRateForItemType,
-  ProteqCatalogItemTemplate 
+  PramaCatalogItemTemplate 
 } from '../../data/cctvCatalogPresets';
 import { 
   RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS,
@@ -75,7 +75,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const serviceGstRate = Number(settings?.defaultServiceGst ?? 18);
 
   const dynamicPresets = useMemo(() => {
-    return getProteqCatalogPresets(hardwareGstRate, serviceGstRate);
+    return getPramaCatalogPresets(hardwareGstRate, serviceGstRate);
   }, [hardwareGstRate, serviceGstRate]);
 
   const [category, setCategory] = useState<ProductCategory>('CCTV');
@@ -180,15 +180,15 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           (b.category === 'CCTV' || b.categoryId === 'cat-cctv') &&
           (b.active !== undefined ? b.active : true)
       );
-      const defaultBrand = cctvBrands.find(b => (b.name || '').toLowerCase() === 'proteq') || cctvBrands[0];
+      const defaultBrand = cctvBrands.find(b => (b.name || '').toLowerCase() === 'prama') || cctvBrands[0];
 
       setCategory('CCTV');
       setItemType('CAMERA');
       setCameraType('HD Camera');
-      setResolution('3MP');
+      setResolution('2 MP');
       setIndoorOutdoor('Outdoor');
       setCameraStyle('Bullet');
-      setBrand(defaultBrand?.name || 'Proteq');
+      setBrand(defaultBrand?.name || 'Prama');
       setBrandId(defaultBrand?.brandId || '');
       setName('');
       setModel('');
@@ -231,7 +231,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
   // Preset Template Quick-Fill handler
   const handleSelectPreset = (templateName: string) => {
-    // Check Proteq presets first
+    // Check Prama presets first
     const t = dynamicPresets.find(p => p.name === templateName);
     if (t) {
       setName(t.name);
@@ -459,14 +459,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           </div>
         )}
 
-        {/* PROTEQ MASTER PRESET QUICK-FILL DROPDOWN */}
+        {/* PRAMA MASTER PRESET QUICK-FILL DROPDOWN */}
         {!editingProduct && (
           <div className="p-3 bg-blue-50/80 rounded-2xl border border-blue-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-blue-600 shrink-0" />
               <div>
-                <div className="text-xs font-bold text-blue-950">Proteq Master Catalog Preset Quick-Fill</div>
-                <div className="text-[11px] text-blue-700">Auto-fill verified Proteq HD 3MP, DVR, SMPS, Cable, or Rack specifications</div>
+                <div className="text-xs font-bold text-blue-950">Prama Master Catalog Preset Quick-Fill</div>
+                <div className="text-[11px] text-blue-700">Auto-fill verified Prama HD 2MP, DVR, SMPS, Cable, or Rack specifications</div>
               </div>
             </div>
             <select
@@ -485,14 +485,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 <option value="Electronic Lock">Electronic Lock (₹1,970)</option>
                 <option value="Installation Charges">Installation Charges (₹1,500 / Service)</option>
               </optgroup>
-              <optgroup label="Proteq DVR / NVR Recorders">
-                <option value="DVR 4 Channel">DVR 4 Channel (₹4,680)</option>
-                <option value="DVR 8 Channel">DVR 8 Channel (₹5,265)</option>
-                <option value="DVR 16 Channel">DVR 16 Channel (₹8,775)</option>
+              <optgroup label="Prama DVR / NVR Recorders">
+                <option value="Prama DVR 4 Channel">Prama DVR 4 Channel (₹4,680)</option>
+                <option value="Prama DVR 8 Channel">Prama DVR 8 Channel (₹5,265)</option>
+                <option value="Prama DVR 16 Channel">Prama DVR 16 Channel (₹8,775)</option>
               </optgroup>
-              <optgroup label="HD 3MP Surveillance Cameras">
-                <option value="Bullet Camera Outdoor 3MP HD Color + Mic">Bullet Outdoor 3MP HD Color + Mic (₹1,330)</option>
-                <option value="Dome Camera Indoor 3MP HD Color + Mic">Dome Indoor 3MP HD Color + Mic (₹1,239)</option>
+              <optgroup label="HD 2MP Surveillance Cameras">
+                <option value="Prama 2 MP HD Camera - Colour View + Mic (Bullet)">Bullet Outdoor 2MP HD Color + Mic (₹1,330)</option>
+                <option value="Prama 2 MP HD Camera - Colour View + Mic (Dome)">Dome Indoor 2MP HD Color + Mic (₹1,239)</option>
               </optgroup>
               <optgroup label="Storage / Hard Drives">
                 <option value="Hard Disk 500GB">Hard Disk 500GB (₹2,730)</option>
@@ -578,8 +578,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                     {b.name}
                   </option>
                 ))}
-                {!availableBrandsForCategory.some(b => (b.name || '').toLowerCase() === 'proteq') && (
-                  <option value="Proteq">Proteq</option>
+                {!availableBrandsForCategory.some(b => (b.name || '').toLowerCase() === 'prama') && (
+                  <option value="Prama">Prama</option>
                 )}
                 <option value="__custom__">Manual / Other...</option>
               </select>

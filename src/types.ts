@@ -140,6 +140,9 @@ export interface Product {
   stockStatus?: 'In Stock' | 'Low Stock' | 'Out of Stock';
   createdAt: string; // Creation timestamp ISO / Date string
   updatedAt?: string; // Last updated timestamp
+  imageUpdatedAt?: string; // Timestamp of latest image upload
+  capacity?: string; // HDD Storage Capacity (e.g. 500 GB, 1 TB, 2 TB, 4 TB, 6 TB, 8 TB)
+  hddType?: 'Refurbished' | 'WD' | 'Seagate' | string; // HDD Class / Brand type
 }
 
 export type ServiceUnitType =

@@ -2,42 +2,38 @@ import React, { useState, useMemo } from 'react';
 import { Product } from '../../types';
 import { Modal } from '../common/Modal';
 import { 
-  getProteqCatalogPresets, 
-  ProteqCatalogItemTemplate 
+  getPramaCatalogPresets, 
+  PramaCatalogItemTemplate 
 } from '../../data/cctvCatalogPresets';
 import { 
   Sparkles, 
   Check, 
   CheckCircle2, 
-  AlertCircle, 
   Loader2, 
   Database, 
   Shield, 
-  RefreshCw,
-  ChevronDown,
-  ChevronUp,
-  Camera,
-  HardDrive,
-  Cpu,
-  Layers,
-  Wrench,
-  Cable,
-  Zap,
-  Box,
-  CheckCircle,
-  XCircle,
-  Clock,
-  Percent
+  ChevronDown, 
+  ChevronUp, 
+  Camera, 
+  HardDrive, 
+  Cpu, 
+  Layers, 
+  Wrench, 
+  Cable, 
+  Zap, 
+  Box, 
+  XCircle, 
+  Percent 
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAdminData } from '../../context/AdminDataContext';
 import { logAuditEvent } from '../../services/adminManagementService';
 
-interface ProteqCatalogImportModalProps {
+interface PramaCatalogImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   existingProducts: Product[];
-  onImportItem: (item: ProteqCatalogItemTemplate) => Promise<void>;
+  onImportItem: (item: PramaCatalogItemTemplate) => Promise<void>;
   addToast: (type: 'success' | 'error' | 'warning' | 'info', title: string, msg: string) => void;
 }
 
@@ -59,19 +55,7 @@ interface SyncReport {
   }[];
 }
 
-const ITEM_GROUP_ICONS: Record<string, React.ElementType> = {
-  CAMERA: Camera,
-  DVR_NVR: HardDrive,
-  STORAGE: Database,
-  POWER_SUPPLY: Zap,
-  CABLE: Cable,
-  CONNECTOR: Cpu,
-  PVC_BOX: Box,
-  RACK: Layers,
-  INSTALLATION: Wrench
-};
-
-export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> = ({
+export const PramaCatalogImportModal: React.FC<PramaCatalogImportModalProps> = ({
   isOpen,
   onClose,
   existingProducts,
@@ -85,17 +69,17 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
   const [showItemDetails, setShowItemDetails] = useState(false);
   const [syncReport, setSyncReport] = useState<SyncReport | null>(null);
 
-  // Dynamic GST configurations read directly from HOMOTOZ business settings
+  // Dynamic GST configurations read directly from business settings
   const hardwareGstRate = Number(settings?.defaultHardwareGst ?? 18);
   const serviceGstRate = Number(settings?.defaultServiceGst ?? 18);
 
-  // Dynamic 21 Proteq master presets with itemType-specific GST calculation
+  // Dynamic 21 Prama master presets with itemType-specific GST calculation
   const masterPresets = useMemo(() => {
-    return getProteqCatalogPresets(hardwareGstRate, serviceGstRate);
+    return getPramaCatalogPresets(hardwareGstRate, serviceGstRate);
   }, [hardwareGstRate, serviceGstRate]);
 
   // Match function to check if item already exists in Firestore/Products list
-  const findMatchingProduct = (preset: ProteqCatalogItemTemplate): Product | undefined => {
+  const findMatchingProduct = (preset: PramaCatalogItemTemplate): Product | undefined => {
     const normName = preset.name.toLowerCase().trim();
     const normModel = preset.model.toLowerCase().trim();
     const targetId = preset.productId.toLowerCase().trim();
@@ -109,27 +93,6 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
     });
   };
 
-  // Group items by CCTV item group for clean breakdown
-  const itemsBreakdown = useMemo(() => {
-    const groups: Record<string, { total: number; existing: number; missing: number; items: ProteqCatalogItemTemplate[] }> = {};
-
-    for (const preset of masterPresets) {
-      if (!groups[preset.itemType]) {
-        groups[preset.itemType] = { total: 0, existing: 0, missing: 0, items: [] };
-      }
-      groups[preset.itemType].total++;
-      groups[preset.itemType].items.push(preset);
-
-      if (findMatchingProduct(preset)) {
-        groups[preset.itemType].existing++;
-      } else {
-        groups[preset.itemType].missing++;
-      }
-    }
-
-    return groups;
-  }, [masterPresets, existingProducts]);
-
   const totalExisting = useMemo(() => {
     return masterPresets.filter(p => !!findMatchingProduct(p)).length;
   }, [masterPresets, existingProducts]);
@@ -141,7 +104,7 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
   // Execute manual idempotent sync
   const handleRunSync = async () => {
     if (!isSuperAdmin) {
-      addToast('error', 'Super Admin Required', 'Only SUPER_ADMIN has permission to trigger the Proteq Catalog Master Sync.');
+      addToast('error', 'Super Admin Required', 'Only SUPER_ADMIN has permission to trigger the Prama Catalog Master Sync.');
       return;
     }
 
@@ -188,7 +151,7 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
               status: 'created'
             });
           } catch (itemErr: any) {
-            console.error(`[Proteq Sync Error] Item ${item.productId}:`, itemErr);
+            console.error(`[Prama Sync Error] Item ${item.productId}:`, itemErr);
             failedCount++;
             reportStatuses.push({
               productId: item.productId,
@@ -204,7 +167,7 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
         }
       }
 
-      // Record PROTEQ_CATALOG_SYNC audit log
+      // Record PRAMA_CATALOG_SYNC audit log
       try {
         await logAuditEvent({
           actorUid: user?.uid || 'SUPER_ADMIN',
@@ -213,7 +176,7 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
           actorRole: 'SUPER_ADMIN',
           module: 'products',
           actionType: 'PROTEQ_CATALOG_SYNC',
-          description: `Super Admin manually synced Proteq CCTV Master Catalog: ${createdCount} created, ${skippedCount} skipped, ${updatedCount} updated, ${failedCount} failed (Hardware GST: ${hardwareGstRate}%, Service GST: ${serviceGstRate}%).`,
+          description: `Super Admin manually synced Prama CCTV Master Catalog: ${createdCount} created, ${skippedCount} skipped, ${updatedCount} updated, ${failedCount} failed (Hardware GST: ${hardwareGstRate}%, Service GST: ${serviceGstRate}%).`,
           metadata: {
             createdCount,
             skippedCount,
@@ -227,7 +190,7 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
           }
         });
       } catch (auditErr) {
-        console.warn('Could not record PROTEQ_CATALOG_SYNC audit log:', auditErr);
+        console.warn('Could not record Prama catalog sync audit log:', auditErr);
       }
 
       const report: SyncReport = {
@@ -244,7 +207,7 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
       if (failedCount === 0) {
         addToast(
           'success',
-          'Proteq Catalog Sync Complete',
+          'Prama Catalog Sync Complete',
           `Successfully processed 21 items (${createdCount} created, ${skippedCount} skipped).`
         );
       } else {
@@ -256,7 +219,7 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
       }
     } catch (err: any) {
       console.error('Fatal sync error:', err);
-      addToast('error', 'Sync Failed', err?.message || 'An error occurred during Proteq catalog synchronization.');
+      addToast('error', 'Sync Failed', err?.message || 'An error occurred during Prama catalog synchronization.');
     } finally {
       setIsSyncing(false);
     }
@@ -272,22 +235,19 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
     <Modal
       isOpen={isOpen}
       onClose={isSyncing ? () => {} : handleCloseModal}
-      title="Sync Proteq Catalog"
-      subtitle="Manual Super Admin master synchronization with official Proteq CCTV products, pricing and specifications."
+      title="Sync Prama Catalog"
+      subtitle="Manual Super Admin master synchronization with official Prama CCTV products, pricing and specifications."
       maxWidth="2xl"
     >
       <div className="space-y-4">
-        {/* ==================================================================== */}
-        {/* VIEW 1: SYNC REPORT (WHEN SYNC HAS COMPLETED)                         */}
-        {/* ==================================================================== */}
         {syncReport ? (
           <div className="space-y-4">
             <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-200 flex items-start gap-3">
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
               <div>
-                <h4 className="text-sm font-bold text-emerald-950">Proteq Catalog Master Sync Report</h4>
+                <h4 className="text-sm font-bold text-emerald-950">Prama Catalog Master Sync Report</h4>
                 <p className="text-xs text-emerald-700 mt-0.5">
-                  The manual Proteq CCTV synchronization has completed. All 21 master items are verified in Firestore.
+                  The manual Prama CCTV synchronization has completed. All 21 master items are verified in Firestore.
                 </p>
                 <div className="flex items-center gap-3 mt-1.5 text-[11px] text-emerald-800 font-medium">
                   <span>Hardware GST applied: <strong>{hardwareGstRate}%</strong></span>
@@ -297,7 +257,6 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
               </div>
             </div>
 
-            {/* Metric Summary Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-center">
                 <div className="text-[10px] font-semibold uppercase text-slate-500 tracking-wider">Items Created</div>
@@ -319,7 +278,6 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
               </div>
             </div>
 
-            {/* Individual Item Results List */}
             <div className="border border-slate-200 rounded-xl max-h-60 overflow-y-auto divide-y divide-slate-100 bg-white">
               {syncReport.itemStatuses.map((item) => (
                 <div key={item.productId} className="p-2.5 flex items-center justify-between gap-2 text-xs">
@@ -369,11 +327,7 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
             </div>
           </div>
         ) : (
-          /* ==================================================================== */
-          /* VIEW 2: CONFIRMATION MODAL & PRE-SYNC VERIFICATION                   */
-          /* ==================================================================== */
           <div className="space-y-4">
-            {/* Primary Confirmation Prompt */}
             <div className="p-4 bg-gradient-to-br from-blue-50 to-indigo-50/70 rounded-2xl border border-blue-200/90 shadow-2xs">
               <div className="flex items-start gap-3">
                 <div className="p-2 bg-blue-600 text-white rounded-xl shadow-xs shrink-0 mt-0.5">
@@ -381,16 +335,15 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 leading-snug">
-                    Import 21 Proteq CCTV catalog items into Firestore?
+                    Import 21 Prama CCTV catalog items into Firestore?
                   </h3>
                   <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                    This manual sync imports the 21 official Proteq CCTV Master items with item-type-specific GST taxation: Hardware items use the configured Hardware GST rate, and Installation labor uses the configured Service GST rate.
+                    This manual sync imports the 21 official Prama CCTV Master items with item-type-specific GST taxation: Hardware items use the configured Hardware GST rate, and Installation labor uses the configured Service GST rate.
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* GST Configuration Separation Breakdown */}
             <div className="p-3 bg-indigo-50/50 rounded-xl border border-indigo-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs">
               <div className="flex items-center gap-2">
                 <div className="p-1 bg-indigo-600 text-white rounded-md">
@@ -411,7 +364,6 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
               </div>
             </div>
 
-            {/* Catalog Status & Super Admin Guarantee */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80">
                 <div className="text-[10px] text-slate-500 font-semibold uppercase">Total Master Items</div>
@@ -427,25 +379,23 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
               </div>
             </div>
 
-            {/* Safety & Idempotency Notes */}
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-600 space-y-1">
               <div className="flex items-center gap-1.5 font-semibold text-slate-800">
                 <Shield className="w-3.5 h-3.5 text-emerald-600" />
                 <span>Idempotent & Duplicate-Safe Protection:</span>
               </div>
               <p className="text-[11px] text-slate-500 leading-relaxed pl-5">
-                Existing items match by deterministic ID and model. Uploaded product photos and existing active states are fully preserved. A <span className="font-mono text-purple-700 bg-purple-50 px-1 py-0.2 rounded">PROTEQ_CATALOG_SYNC</span> audit trail record will be generated upon completion.
+                Existing items match by deterministic ID and model. Uploaded product photos and existing active states are fully preserved. A <span className="font-mono text-purple-700 bg-purple-50 px-1 py-0.2 rounded">PRAMA_CATALOG_SYNC</span> audit trail record will be generated upon completion.
               </p>
             </div>
 
-            {/* Toggleable Item Inspector */}
             <div>
               <button
                 type="button"
                 onClick={() => setShowItemDetails(!showItemDetails)}
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
               >
-                <span>{showItemDetails ? 'Hide' : 'Review'} all 21 Proteq Master items & rate card</span>
+                <span>{showItemDetails ? 'Hide' : 'Review'} all 21 Prama Master items & rate card</span>
                 {showItemDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
 
@@ -487,7 +437,6 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
               )}
             </div>
 
-            {/* Sync Action Buttons */}
             <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-100">
               <div className="text-[11px] text-slate-500">
                 Trigger: <span className="font-semibold text-slate-700">SUPER_ADMIN</span> manual execution only
@@ -531,3 +480,4 @@ export const ProteqCatalogImportModal: React.FC<ProteqCatalogImportModalProps> =
   );
 };
 
+export const ProteqCatalogImportModal = PramaCatalogImportModal;

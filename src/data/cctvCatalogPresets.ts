@@ -26,87 +26,87 @@ export interface ProteqCatalogItemTemplate extends ProteqCatalogItemDefinition {
 }
 
 /**
- * Raw master definitions for the 21 Proteq CCTV Catalog Items.
+ * Raw master definitions for the 21 Prama CCTV Catalog Items.
  * All prices are pre-tax Base Prices (INR).
  */
 export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] = [
   // 1. DVRs (Hardware)
   {
     productId: 'proteq-hd-dvr-4ch',
-    name: 'DVR 4 Channel',
+    name: 'Prama DVR 4 Channel',
     itemType: 'DVR_NVR',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-DVR-04CH-5M',
+    brand: 'Prama',
+    model: 'PRA-DVR-04CH-5M',
     variant: '4 Channel HD DVR',
     specifications: '4-Channel HD Video Recording, H.265+ Compression, 5MP Resolution Support, HDMI/VGA Output, Mobile App Live Streaming',
-    description: 'Proteq 4-Channel High-Definition Digital Video Recorder with real-time remote monitoring and smart motion alert support.',
+    description: 'Prama 4-Channel High-Definition Digital Video Recorder with real-time remote monitoring and smart motion alert support.',
     basePrice: 4680,
     unitType: 'Per Unit',
     imageUrl: ''
   },
   {
     productId: 'proteq-hd-dvr-8ch',
-    name: 'DVR 8 Channel',
+    name: 'Prama DVR 8 Channel',
     itemType: 'DVR_NVR',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-DVR-08CH-5M',
+    brand: 'Prama',
+    model: 'PRA-DVR-08CH-5M',
     variant: '8 Channel HD DVR',
     specifications: '8-Channel HD Video Recording, H.265+ Pro Encoding, Audio over Coax Support, Cloud P2P App Sync, 1 SATA up to 8TB',
-    description: 'Proteq 8-Channel Surveillance DVR engineered for medium homes, retail shops, and commercial offices.',
+    description: 'Prama 8-Channel Surveillance DVR engineered for medium homes, retail shops, and commercial offices.',
     basePrice: 5265,
     unitType: 'Per Unit',
     imageUrl: ''
   },
   {
     productId: 'proteq-hd-dvr-16ch',
-    name: 'DVR 16 Channel',
+    name: 'Prama DVR 16 Channel',
     itemType: 'DVR_NVR',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-DVR-16CH-5M',
+    brand: 'Prama',
+    model: 'PRA-DVR-16CH-5M',
     variant: '16 Channel HD DVR',
     specifications: '16-Channel Video Recording, 2 SATA Port Support (up to 16TB), Smart AI Motion Detection, Multi-screen Live Display',
-    description: 'Proteq 16-Channel Commercial Video Recorder for warehouses, educational campuses, and industrial sites.',
+    description: 'Prama 16-Channel Commercial Video Recorder for warehouses, educational campuses, and industrial sites.',
     basePrice: 8775,
     unitType: 'Per Unit',
     imageUrl: ''
   },
 
-  // 2. Cameras (Hardware)
+  // 2. Cameras (Hardware) - 2 MP ONLY
   {
     productId: 'proteq-hd-camera-bullet-3mp',
-    name: 'Bullet Camera Outdoor 3MP HD Color + Mic',
+    name: 'Prama 2 MP HD Camera - Colour View + Mic (Bullet)',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'HD Camera',
-    resolution: '3MP',
+    resolution: '2 MP',
     indoorOutdoor: 'Outdoor',
     cameraStyle: 'Bullet',
-    brand: 'Proteq',
-    model: 'PRO-CAM-3MP-BULLET-CLR',
-    variant: '3MP HD Color + Mic',
-    specifications: '3.0 Megapixel 1296p Optical Sensor, 24/7 Full-Color Night Vision, Built-in High-Sensitivity Microphone, IP67 Weatherproof Metal Housing, 30m White Warm Light Range',
-    description: 'Proteq High-End 3MP Full Color Outdoor Bullet Camera equipped with built-in audio pickup microphone and crystal clear color night vision.',
+    brand: 'Prama',
+    model: 'PRA-CAM-2MP-BULLET-CVM',
+    variant: 'Colour View + Mic',
+    specifications: '2.0 Megapixel Optical Sensor, 24/7 Full-Color Night Vision, Built-in High-Sensitivity Microphone, IP67 Weatherproof Metal Housing, 30m Warm Light Range',
+    description: 'Prama High-End 2 MP Full Color Outdoor Bullet Camera equipped with built-in audio pickup microphone and crystal clear color night vision.',
     basePrice: 1330,
     unitType: 'Per Piece',
     imageUrl: ''
   },
   {
     productId: 'proteq-hd-camera-dome-3mp',
-    name: 'Dome Camera Indoor 3MP HD Color + Mic',
+    name: 'Prama 2 MP HD Camera - Colour View + Mic (Dome)',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'HD Camera',
-    resolution: '3MP',
+    resolution: '2 MP',
     indoorOutdoor: 'Indoor',
     cameraStyle: 'Dome',
-    brand: 'Proteq',
-    model: 'PRO-CAM-3MP-DOME-CLR',
-    variant: '3MP HD Color + Mic',
-    specifications: '3.0 Megapixel Optical Resolution, Full-Color Night Capture, Integrated Audio Mic, Wide 105° Viewing Angle, Sleek Ceiling Dome Mount',
-    description: 'Proteq Aesthetic 3MP Indoor Dome Camera with built-in microphone for home living rooms, office cabins, and cash counters.',
+    brand: 'Prama',
+    model: 'PRA-CAM-2MP-DOME-CVM',
+    variant: 'Colour View + Mic',
+    specifications: '2.0 Megapixel Optical Resolution, Full-Color Night Capture, Integrated Audio Mic, Wide 105° Viewing Angle, Sleek Ceiling Dome Mount',
+    description: 'Prama Aesthetic 2 MP Indoor Dome Camera with built-in microphone for home living rooms, office cabins, and cash counters.',
     basePrice: 1239,
     unitType: 'Per Piece',
     imageUrl: ''
@@ -118,8 +118,8 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'Hard Disk 500GB',
     itemType: 'STORAGE',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-HDD-500GB-SURV',
+    brand: 'Refurbished',
+    model: 'REFURB-HDD-500GB-SURV',
     variant: '500GB Surveillance HDD',
     specifications: '500GB Capacity, 24/7 Continuous Surveillance Duty Cycle, SATA 6Gb/s Interface, 64MB Cache, Low Power Consumption',
     description: 'Surveillance optimized 500GB Hard Drive suitable for 2-4 camera setups recording continuous video.',
@@ -132,8 +132,8 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'Hard Disk 1TB',
     itemType: 'STORAGE',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-HDD-1TB-SURV',
+    brand: 'WD',
+    model: 'WD10PURZ',
     variant: '1TB Surveillance HDD',
     specifications: '1000GB (1TB) Capacity, AllFrame Technology, 24x7 High-Write Workload, 5400 RPM, Engineered for Security NVR/DVR Systems',
     description: 'High-reliability 1TB Surveillance Hard Drive providing up to 15-20 days of recording for standard multi-camera systems.',
@@ -146,8 +146,8 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'Hard Disk 2TB',
     itemType: 'STORAGE',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-HDD-2TB-SURV',
+    brand: 'WD',
+    model: 'WD20PURZ',
     variant: '2TB Surveillance HDD',
     specifications: '2000GB (2TB) Capacity, 64MB Cache, 180TB/year Workload Rating, Vibration Resistant, 24x7 Non-Stop Operation',
     description: '2TB High Performance Surveillance Hard Disk Drive recommended for 4 to 8 camera installations.',
@@ -160,7 +160,7 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'Hard Disk 4TB WD',
     itemType: 'STORAGE',
     category: 'CCTV',
-    brand: 'Proteq',
+    brand: 'WD',
     model: 'WD-PURPLE-4TB-SURV',
     variant: '4TB WD Purple Surveillance HDD',
     specifications: '4TB Capacity, Western Digital Purple Series, AllFrame 4K Streaming Support, 256MB Cache, Up to 64 HD Cameras Support',
@@ -174,7 +174,7 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'Hard Disk 6TB WD',
     itemType: 'STORAGE',
     category: 'CCTV',
-    brand: 'Proteq',
+    brand: 'WD',
     model: 'WD-PURPLE-6TB-SURV',
     variant: '6TB WD Purple Surveillance HDD',
     specifications: '6TB High Capacity, Western Digital Purple Series, 256MB High-Speed Buffer, Enterprise Class Reliability, 1.5M Hours MTBF',
@@ -190,11 +190,11 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'SMPS 4 Channel',
     itemType: 'POWER_SUPPLY',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-SMPS-04CH-12V5A',
+    brand: 'Prama',
+    model: 'PRA-SMPS-04CH-12V5A',
     variant: '4 Channel 12V 5A SMPS',
     specifications: 'Input 100-240V AC, Output 12V DC 5A, 4 Separate Fuse-Protected Channels, Short Circuit & Overload Protection, Metal Casing',
-    description: 'Proteq 4-Channel Regulated CCTV Power Supply with surge suppression and individual channel isolation.',
+    description: 'Prama 4-Channel Regulated CCTV Power Supply with surge suppression and individual channel isolation.',
     basePrice: 585,
     unitType: 'Per Unit',
     imageUrl: ''
@@ -204,11 +204,11 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'SMPS 8 Channel',
     itemType: 'POWER_SUPPLY',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-SMPS-08CH-12V10A',
+    brand: 'Prama',
+    model: 'PRA-SMPS-08CH-12V10A',
     variant: '8 Channel 12V 10A SMPS',
     specifications: 'Input 100-240V AC, Output 12V DC 10A, 8 Channel Regulated Power Distribution, LED Indicators per Channel, Heavy Duty Cooling Fan',
-    description: 'Proteq 8-Channel Industrial Grade Power Supply for multi-camera CCTV installations.',
+    description: 'Prama 8-Channel Industrial Grade Power Supply for multi-camera CCTV installations.',
     basePrice: 880,
     unitType: 'Per Unit',
     imageUrl: ''
@@ -218,11 +218,11 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'SMPS 16 Channel',
     itemType: 'POWER_SUPPLY',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-SMPS-16CH-12V20A',
+    brand: 'Prama',
+    model: 'PRA-SMPS-16CH-12V20A',
     variant: '16 Channel 12V 20A SMPS',
     specifications: 'Input 100-240V AC, Output 12V DC 20A, 16 Channel Power Strip, Automatic Voltage Regulation, Thermal Cutoff Protection',
-    description: 'Proteq 16-Channel Centralized Power Supply designed for heavy commercial and campus security arrays.',
+    description: 'Prama 16-Channel Centralized Power Supply designed for heavy commercial and campus security arrays.',
     basePrice: 1875,
     unitType: 'Per Unit',
     imageUrl: ''
@@ -234,11 +234,11 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'CCTV 3+1 Wire',
     itemType: 'CABLE',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-CBL-3PLUS1-CU',
+    brand: 'Prama',
+    model: 'PRA-CBL-3PLUS1-CU',
     variant: '3+1 Pure Copper CCTV Cable',
     specifications: 'Coaxial Video Core with 3 Insulated Power/Audio Copper Wires, Flame Retardant PVC Sheath, Low Signal Attenuation, Weather Proof',
-    description: 'Proteq Premium 3+1 Pure Copper Coaxial CCTV Cable ensuring zero video noise and stable long-distance power transmission.',
+    description: 'Prama Premium 3+1 Pure Copper Coaxial CCTV Cable ensuring zero video noise and stable long-distance power transmission.',
     basePrice: 19,
     unitType: 'Per Meter',
     imageUrl: ''
@@ -250,8 +250,8 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'BNC Connector',
     itemType: 'CONNECTOR',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-CON-BNC-COPPER',
+    brand: 'Prama',
+    model: 'PRA-CON-BNC-COPPER',
     variant: 'High Grade Copper BNC Pin',
     specifications: 'Pure Copper Center Pin, Spring Strain Relief, Twist-On / Solderless Secure Locking, 75 Ohm Impedance Matched',
     description: 'Heavy duty BNC Video Connector for clear, noise-free coaxial connection between CCTV cameras and DVR.',
@@ -264,8 +264,8 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'DC Connector',
     itemType: 'CONNECTOR',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-CON-DC-MALE',
+    brand: 'Prama',
+    model: 'PRA-CON-DC-MALE',
     variant: '12V DC Power Jack Connector',
     specifications: '2.1mm x 5.5mm Standard Male DC Barrel Jack, Screw Terminal Block Connection, Heavy Duty Plastic Mold, Polarity Marked (+/-)',
     description: 'Standard 12V DC Power Plug with screw terminals for fast, reliable power connection to surveillance cameras.',
@@ -280,8 +280,8 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'Camera PVC Box',
     itemType: 'PVC_BOX',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-BOX-PVC-4X4',
+    brand: 'Prama',
+    model: 'PRA-BOX-PVC-4X4',
     variant: '4x4 Weatherproof Junction Box',
     specifications: 'High-Impact ABS Plastic, 4x4 Inch Internal Cavity, Rubber Gasket Waterproof Seal, Conceals BNC & DC Connectors neatly',
     description: 'Weather-resistant PVC Camera Junction Box for clean wall mounting and complete connector protection from moisture and dust.',
@@ -296,8 +296,8 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'Rack 2U',
     itemType: 'RACK',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-RCK-2U-WALL',
+    brand: 'Prama',
+    model: 'PRA-RCK-2U-WALL',
     variant: '2U Wall Mount DVR Enclosure',
     specifications: 'Powder-coated Mild Steel Body, Toughened Glass Front Door with Key Lock, Top Fan Cutout, Cable Entry Ports, Holds 4/8Ch DVR + SMPS',
     description: 'Compact 2U Wall-Mounted DVR Security Rack designed to lock and safeguard your DVR and power supply against tampering.',
@@ -310,8 +310,8 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'Rack 4U',
     itemType: 'RACK',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-RCK-4U-WALL',
+    brand: 'Prama',
+    model: 'PRA-RCK-4U-WALL',
     variant: '4U Wall Mount DVR/NVR Enclosure',
     specifications: '4U Height Standard 19-inch Mounting, Glass Door with Dual Key Lock, Side Vents, Dual Cable Grommets, Holds DVR, PoE Switch, SMPS & Router',
     description: 'Spacious 4U Wall Mount Rack for medium security installations accommodating DVR/NVR, PoE switches, and backup routers.',
@@ -324,8 +324,8 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'Rack 6U',
     itemType: 'RACK',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-RCK-6U-WALL',
+    brand: 'Prama',
+    model: 'PRA-RCK-6U-WALL',
     variant: '6U Wall Mount Network Server Rack',
     specifications: 'Heavy Duty 6U Rack, 19-inch Standard Profile, Removable Side Panels, Integrated Equipment Shelf, Cooling Fan Included',
     description: 'Enterprise grade 6U Wall Mount Rack with active cooling and ample internal space for commercial surveillance hubs.',
@@ -340,8 +340,8 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     name: 'Installation Charge',
     itemType: 'INSTALLATION',
     category: 'CCTV',
-    brand: 'Proteq',
-    model: 'PRO-SRV-INST-CAM',
+    brand: 'Prama',
+    model: 'PRA-SRV-INST-CAM',
     variant: 'Professional Camera Mounting & Termination',
     specifications: 'Drilling & Secure Camera Mounting, BNC & DC Pin Termination, PVC Box Alignment, Angle Calibration & Focus Tuning, DVR Connectivity Testing',
     description: 'Certified professional installation labor per camera point including mounting, crimping, alignment, and testing.',
@@ -377,14 +377,14 @@ export function calculateFinalPriceWithGst(basePrice: number, gstRate: number): 
 }
 
 /**
- * Generates the complete list of 21 Proteq CCTV Catalog Items dynamically
+ * Generates the complete list of 21 Prama CCTV Catalog Items dynamically
  * by evaluating the specific GST rate configured for hardware vs. service/labor.
  */
-export function getProteqCatalogPresets(
+export function getPramaCatalogPresets(
   hardwareGstRate: number = INITIAL_SETTINGS.defaultHardwareGst,
   serviceGstRate: number = INITIAL_SETTINGS.defaultServiceGst
-): ProteqCatalogItemTemplate[] {
-  return RAW_PROTEQ_CCTV_MASTER_DEFINITIONS.map((def) => {
+): PramaCatalogItemTemplate[] {
+  return RAW_PRAMA_CCTV_MASTER_DEFINITIONS.map((def) => {
     const effectiveGstRate = getGstRateForItemType(def.itemType, hardwareGstRate, serviceGstRate);
     const finalPrice = calculateFinalPriceWithGst(def.basePrice, effectiveGstRate);
 
@@ -396,10 +396,14 @@ export function getProteqCatalogPresets(
   });
 }
 
-/**
- * Default exported list evaluated with default app settings.
- */
-export const PROTEQ_CCTV_MASTER_PRESETS: ProteqCatalogItemTemplate[] = getProteqCatalogPresets();
+export type PramaCatalogItemDefinition = ProteqCatalogItemDefinition;
+export type PramaCatalogItemTemplate = ProteqCatalogItemTemplate;
+export const RAW_PRAMA_CCTV_MASTER_DEFINITIONS = RAW_PROTEQ_CCTV_MASTER_DEFINITIONS;
+export const PRAMA_CCTV_MASTER_PRESETS: PramaCatalogItemTemplate[] = getPramaCatalogPresets();
+
+// Backward compatibility aliases
+export const getProteqCatalogPresets = getPramaCatalogPresets;
+export const PROTEQ_CCTV_MASTER_PRESETS: ProteqCatalogItemTemplate[] = PRAMA_CCTV_MASTER_PRESETS;
 
 /**
  * -------------------------------------------------------------------------
@@ -557,7 +561,7 @@ export const RAW_CP_PLUS_2_4_MP_VARIANTS: CPPlus24MPVariantDefinition[] = [
  * -------------------------------------------------------------------------
  */
 export type CCTVFormFactor = 'Bullet' | 'Dome' | 'PTZ' | 'Cube' | 'Pan-Tilt' | 'Speed Dome' | string;
-export type CCTVBrandName = 'Proteq' | 'CP Plus' | 'Hikvision';
+export type CCTVBrandName = 'Prama' | 'CP Plus' | 'Hikvision';
 
 export interface CCTVFormFactorVariantDefinition {
   productId: string;
@@ -582,47 +586,132 @@ export interface CCTVFormFactorVariantDefinition {
 
 export const RAW_CCTV_FORM_FACTOR_CATALOG: CCTVFormFactorVariantDefinition[] = [
   // ==========================================
-  // 1. PROTEQ (Resolution: 3 MP, Variant: 3 MP Colour with Mic)
+  // 1. PRAMA (Resolution: 2 MP ONLY, Variants: Basic, Mic, Colour View + Mic)
+  // Supports BOTH Bullet and Dome form factors for all 3 variants.
+  // Preserves existing Firestore product IDs (proteq-hd-camera-bullet-3mp & proteq-hd-camera-dome-3mp)
   // ==========================================
+  // Basic
   {
-    productId: 'proteq-hd-camera-bullet-3mp',
-    name: 'Proteq 3 MP HD Camera - Colour with Mic (Bullet)',
+    productId: 'prama-hd-camera-2mp-basic-bullet',
+    name: 'Prama 2 MP HD Camera - Basic (Bullet)',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'HD Camera',
-    resolution: '3 MP',
+    resolution: '2 MP',
     indoorOutdoor: 'Outdoor',
     cameraStyle: 'Bullet',
-    brand: 'Proteq',
-    brandId: 'brand-proteq',
-    model: 'PRO-CAM-3MP-BULLET-CLR',
-    variant: '3 MP Colour with Mic',
-    specifications: '3.0 Megapixel 1296p Optical Sensor, 24/7 Full-Color Night Vision, Built-in High-Sensitivity Microphone, IP67 Weatherproof Metal Housing, 30m Warm Light Range',
-    description: 'Proteq High-End 3MP Full Color Outdoor Bullet Camera equipped with built-in audio pickup microphone and crystal clear color night vision.',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PT-NC212B-F',
+    variant: 'Basic',
+    specifications: '2.0 Megapixel 1080p Optical Sensor, Standard IR Night Vision up to 20m, Weatherproof Bullet Housing, Coaxial Video Output',
+    description: 'Prama 2 MP high-definition outdoor/indoor surveillance bullet camera (Basic IR Vision)',
+    basePrice: 1250,
+    unitType: 'Per Piece',
+    imageUrl: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=600&auto=format&fit=crop&q=80',
+    legacyAliasIds: ['prama-hd-camera-2mp-basic-bullet', 'prama-hd-camera-2mp-basic']
+  },
+  {
+    productId: 'prama-hd-camera-2mp-basic-dome',
+    name: 'Prama 2 MP HD Camera - Basic (Dome)',
+    itemType: 'CAMERA',
+    category: 'CCTV',
+    cameraType: 'HD Camera',
+    resolution: '2 MP',
+    indoorOutdoor: 'Indoor',
+    cameraStyle: 'Dome',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PT-NC212D-F',
+    variant: 'Basic',
+    specifications: '2.0 Megapixel 1080p Full HD Optical Sensor, Standard IR Night Vision up to 20m, Compact Ceiling Dome Housing, Coaxial Video Output',
+    description: 'Prama 2 MP high definition indoor ceiling dome surveillance camera (Basic IR Vision)',
+    basePrice: 1200,
+    unitType: 'Per Piece',
+    imageUrl: 'https://images.unsplash.com/photo-1580894732444-8ecded7900cd?w=600&auto=format&fit=crop&q=80',
+    legacyAliasIds: ['prama-hd-camera-2mp-basic-dome']
+  },
+  // Mic
+  {
+    productId: 'prama-hd-camera-2mp-mic-bullet',
+    name: 'Prama 2 MP HD Camera - Audio Mic (Bullet)',
+    itemType: 'CAMERA',
+    category: 'CCTV',
+    cameraType: 'HD Camera',
+    resolution: '2 MP',
+    indoorOutdoor: 'Outdoor',
+    cameraStyle: 'Bullet',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PT-NC212B-M',
+    variant: 'Mic',
+    specifications: '2.0 Megapixel Full HD 1080p Optical Sensor, Built-in High Sensitivity Audio Microphone, Audio Over Coax, Weatherproof Bullet Housing',
+    description: 'Prama 2 MP surveillance bullet camera with integrated audio pickup microphone for sound recording',
+    basePrice: 1450,
+    unitType: 'Per Piece',
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
+    legacyAliasIds: ['prama-hd-camera-2mp-mic-bullet']
+  },
+  {
+    productId: 'prama-hd-camera-2mp-mic-dome',
+    name: 'Prama 2 MP HD Camera - Audio Mic (Dome)',
+    itemType: 'CAMERA',
+    category: 'CCTV',
+    cameraType: 'HD Camera',
+    resolution: '2 MP',
+    indoorOutdoor: 'Indoor',
+    cameraStyle: 'Dome',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PT-NC212D-M',
+    variant: 'Mic',
+    specifications: '2.0 Megapixel Full HD 1080p Optical Sensor, Built-in High Sensitivity Audio Microphone, Audio Over Coax, Ceiling Dome Housing',
+    description: 'Prama 2 MP ceiling dome surveillance camera with integrated audio pickup microphone',
+    basePrice: 1420,
+    unitType: 'Per Piece',
+    imageUrl: 'https://images.unsplash.com/photo-1558002038-1055907df827?w=600&auto=format&fit=crop&q=80',
+    legacyAliasIds: ['prama-hd-camera-2mp-mic-dome']
+  },
+  // Colour View + Mic (Preserves existing Firestore documents proteq-hd-camera-bullet-3mp and proteq-hd-camera-dome-3mp)
+  {
+    productId: 'proteq-hd-camera-bullet-3mp',
+    name: 'Prama 2 MP HD Camera - Colour View + Mic (Bullet)',
+    itemType: 'CAMERA',
+    category: 'CCTV',
+    cameraType: 'HD Camera',
+    resolution: '2 MP',
+    indoorOutdoor: 'Outdoor',
+    cameraStyle: 'Bullet',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PT-NC212B-CVM',
+    variant: 'Colour View + Mic',
+    specifications: '2.0 Megapixel Optical Sensor, 24/7 Full Color Night Vision with Warm White Lights, Integrated Audio Mic, IP67 All-Weather Housing',
+    description: 'Prama 2 MP premium full color night vision bullet camera with built-in microphone for vivid round-the-clock surveillance.',
     basePrice: 1330,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['proteq-hd-camera-bullet-3mp']
+    legacyAliasIds: ['proteq-hd-camera-bullet-3mp', 'prama-hd-camera-2mp-colour-bullet', 'prama-hd-camera-2mp-colour-view-mic-bullet']
   },
   {
     productId: 'proteq-hd-camera-dome-3mp',
-    name: 'Proteq 3 MP HD Camera - Colour with Mic (Dome)',
+    name: 'Prama 2 MP HD Camera - Colour View + Mic (Dome)',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'HD Camera',
-    resolution: '3 MP',
+    resolution: '2 MP',
     indoorOutdoor: 'Indoor',
     cameraStyle: 'Dome',
-    brand: 'Proteq',
-    brandId: 'brand-proteq',
-    model: 'PRO-CAM-3MP-DOME-CLR',
-    variant: '3 MP Colour with Mic',
-    specifications: '3.0 Megapixel Optical Resolution, Full-Color Night Capture, Integrated Audio Mic, Wide 105° Viewing Angle, Sleek Ceiling Dome Mount',
-    description: 'Proteq Aesthetic 3MP Indoor Dome Camera with built-in microphone for home living rooms, office cabins, and cash counters.',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PT-NC212D-CVM',
+    variant: 'Colour View + Mic',
+    specifications: '2.0 Megapixel Optical Sensor, Full-Color Night Capture, Integrated Audio Mic, Wide 105° Viewing Angle, Sleek Ceiling Dome Mount',
+    description: 'Prama Aesthetic 2 MP Indoor Dome Camera with built-in microphone for home living rooms, office cabins, and cash counters.',
     basePrice: 1239,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1580894732444-8ecded7900cd?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['proteq-hd-camera-dome-3mp']
+    legacyAliasIds: ['proteq-hd-camera-dome-3mp', 'prama-hd-camera-2mp-colour-dome', 'prama-hd-camera-2mp-colour-view-mic-dome']
   },
 
   // ==========================================
@@ -998,90 +1087,90 @@ export const RAW_CCTV_FORM_FACTOR_CATALOG: CCTVFormFactorVariantDefinition[] = [
 ];
 
 // =========================================================================
-// IP CAMERA MASTER CATALOG (Network POE Cameras - Proteq, CP Plus, Hikvision)
+// IP CAMERA MASTER CATALOG (Network POE Cameras - Prama, CP Plus, Hikvision)
 // With separate Bullet (Outdoor) and Dome (Indoor) form factors per model
 // =========================================================================
 export const RAW_IP_CAMERA_CATALOG: CCTVFormFactorVariantDefinition[] = [
-  // 1. Proteq IP Cameras
+  // 1. Prama IP Cameras
   {
     productId: 'proteq-ip-camera-3mp-bullet',
-    name: 'Proteq 3 MP IP Camera - Colour with Mic (Bullet)',
+    name: 'Prama 3 MP IP Camera - Colour with Mic (Bullet)',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'IP Camera',
     resolution: '3 MP',
     indoorOutdoor: 'Outdoor',
     cameraStyle: 'Bullet',
-    brand: 'Proteq',
-    brandId: 'brand-proteq',
-    model: 'PRO-IP-3MP-BULLET-CLR',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PRA-IP-3MP-BULLET-CLR',
     variant: '3 MP Colour with Mic',
     specifications: '3 Megapixel High Performance CMOS, PoE (802.3af), 24/7 Full Color Night Vision, Integrated Audio Mic, IP67 Weatherproof Outdoor Metal Housing',
-    description: 'Proteq 3 MP POE IP Network Bullet Camera with full color night capture and integrated microphone for high reliability outdoor monitoring.',
+    description: 'Prama 3 MP POE IP Network Bullet Camera with full color night capture and integrated microphone for high reliability outdoor monitoring.',
     basePrice: 2100,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['proteq-ip-camera-3mp-bullet']
+    legacyAliasIds: ['proteq-ip-camera-3mp-bullet', 'prama-ip-camera-3mp-bullet']
   },
   {
     productId: 'proteq-ip-camera-3mp-dome',
-    name: 'Proteq 3 MP IP Camera - Colour with Mic (Dome)',
+    name: 'Prama 3 MP IP Camera - Colour with Mic (Dome)',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'IP Camera',
     resolution: '3 MP',
     indoorOutdoor: 'Indoor',
     cameraStyle: 'Dome',
-    brand: 'Proteq',
-    brandId: 'brand-proteq',
-    model: 'PRO-IP-3MP-DOME-CLR',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PRA-IP-3MP-DOME-CLR',
     variant: '3 MP Colour with Mic',
     specifications: '3 Megapixel Optical Sensor, PoE Enabled, 24/7 Color Night View, Built-in Mic, Discreet Ceiling Dome Enclosure',
-    description: 'Proteq 3 MP POE IP Network Dome Camera with crystal clear color video and studio-grade audio capture for indoor residential & office installations.',
+    description: 'Prama 3 MP POE IP Network Dome Camera with crystal clear color video and studio-grade audio capture for indoor residential & office installations.',
     basePrice: 1950,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1580894732444-8ecded7900cd?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['proteq-ip-camera-3mp-dome']
+    legacyAliasIds: ['proteq-ip-camera-3mp-dome', 'prama-ip-camera-3mp-dome']
   },
   {
     productId: 'proteq-ip-camera-5mp-bullet',
-    name: 'Proteq 5 MP IP Camera - 3K Colour with Mic (Bullet)',
+    name: 'Prama 5 MP IP Camera - 3K Colour with Mic (Bullet)',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'IP Camera',
     resolution: '5 MP',
     indoorOutdoor: 'Outdoor',
     cameraStyle: 'Bullet',
-    brand: 'Proteq',
-    brandId: 'brand-proteq',
-    model: 'PRO-IP-5MP-BULLET-CLR',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PRA-IP-5MP-BULLET-CLR',
     variant: '5 MP 3K Colour with Mic',
     specifications: '5 Megapixel Ultra HD 3K Sensor, PoE Supported, AI Human & Vehicle Detection, Full-Time Color Light, IP67 Protection',
-    description: 'Proteq 5 MP Ultra HD IP Network Bullet Camera with advanced edge analytics, smart human tracking alerts, and warm light color night vision.',
+    description: 'Prama 5 MP Ultra HD IP Network Bullet Camera with advanced edge analytics, smart human tracking alerts, and warm light color night vision.',
     basePrice: 2850,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['proteq-ip-camera-5mp-bullet']
+    legacyAliasIds: ['proteq-ip-camera-5mp-bullet', 'prama-ip-camera-5mp-bullet']
   },
   {
     productId: 'proteq-ip-camera-5mp-dome',
-    name: 'Proteq 5 MP IP Camera - 3K Colour with Mic (Dome)',
+    name: 'Prama 5 MP IP Camera - 3K Colour with Mic (Dome)',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'IP Camera',
     resolution: '5 MP',
     indoorOutdoor: 'Indoor',
     cameraStyle: 'Dome',
-    brand: 'Proteq',
-    brandId: 'brand-proteq',
-    model: 'PRO-IP-5MP-DOME-CLR',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PRA-IP-5MP-DOME-CLR',
     variant: '5 MP 3K Colour with Mic',
     specifications: '5 Megapixel 3K Sensor, PoE, Built-in Mic, Smart IR & Warm Light Color Imaging, Sleek Eyeball Ceiling Dome',
-    description: 'Proteq 5 MP Ultra HD IP Dome Camera providing pristine indoor detail, wide optical coverage, and clear audio transmission.',
+    description: 'Prama 5 MP Ultra HD IP Dome Camera providing pristine indoor detail, wide optical coverage, and clear audio transmission.',
     basePrice: 2700,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1580894732444-8ecded7900cd?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['proteq-ip-camera-5mp-dome']
+    legacyAliasIds: ['proteq-ip-camera-5mp-dome', 'prama-ip-camera-5mp-dome']
   },
 
   // 2. CP Plus IP Cameras
@@ -1330,50 +1419,50 @@ export const RAW_IP_CAMERA_CATALOG: CCTVFormFactorVariantDefinition[] = [
 ];
 
 // =========================================================================
-// WIFI CAMERA MASTER CATALOG (Wireless Smart Cameras - Proteq, CP Plus, Hikvision)
+// WIFI CAMERA MASTER CATALOG (Wireless Smart Cameras - Prama, CP Plus, Hikvision)
 // With separate models for Pan-Tilt (Indoor) and Weatherproof (Outdoor)
 // =========================================================================
 export const RAW_WIFI_CAMERA_CATALOG: CCTVFormFactorVariantDefinition[] = [
-  // 1. Proteq WiFi Cameras
+  // 1. Prama WiFi Cameras
   {
     productId: 'proteq-wifi-camera-3mp-pt',
-    name: 'Proteq 3 MP Smart WiFi Camera - 360° Pan-Tilt',
+    name: 'Prama 3 MP Smart WiFi Camera - 360° Pan-Tilt',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'WiFi Camera',
     resolution: '3 MP',
     indoorOutdoor: 'Indoor',
     cameraStyle: 'Pan-Tilt',
-    brand: 'Proteq',
-    brandId: 'brand-proteq',
-    model: 'PRO-WIFI-3MP-PT',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PRA-WIFI-3MP-PT',
     variant: '360° Pan-Tilt Indoor',
     specifications: '3 Megapixel 2K Resolution, 355° Pan & 90° Tilt, Two-Way Audio Talk, Micro SD up to 256GB, Motion Tracking, Cloud Sync',
-    description: 'Proteq 3 MP Wireless Pan & Tilt Smart Camera with seamless mobile app live streaming and two-way voice communication.',
+    description: 'Prama 3 MP Wireless Pan & Tilt Smart Camera with seamless mobile app live streaming and two-way voice communication.',
     basePrice: 1850,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1585771724684-38269d6639fd?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['proteq-wifi-camera-3mp-pt']
+    legacyAliasIds: ['proteq-wifi-camera-3mp-pt', 'prama-wifi-camera-3mp-pt']
   },
   {
     productId: 'proteq-wifi-camera-3mp-outdoor',
-    name: 'Proteq 3 MP Outdoor Weatherproof WiFi Camera',
+    name: 'Prama 3 MP Outdoor Weatherproof WiFi Camera',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'WiFi Camera',
     resolution: '3 MP',
     indoorOutdoor: 'Outdoor',
     cameraStyle: 'Bullet',
-    brand: 'Proteq',
-    brandId: 'brand-proteq',
-    model: 'PRO-WIFI-3MP-OUT',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PRA-WIFI-3MP-OUT',
     variant: 'Outdoor Bullet with Spotlight',
     specifications: '3 Megapixel Full Color Night Vision, Dual WiFi Antennas, Active Siren & Spotlight Deterrent, IP66 Weatherproof, SD Card Support',
-    description: 'Proteq 3 MP Outdoor Wireless Security Camera equipped with active deterrence siren and dual-antenna long-range wireless connectivity.',
+    description: 'Prama 3 MP Outdoor Wireless Security Camera equipped with active deterrence siren and dual-antenna long-range wireless connectivity.',
     basePrice: 2150,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['proteq-wifi-camera-3mp-outdoor']
+    legacyAliasIds: ['proteq-wifi-camera-3mp-outdoor', 'prama-wifi-camera-3mp-outdoor']
   },
 
   // 2. CP Plus WiFi Cameras (EzyKam)
@@ -1502,50 +1591,50 @@ export const RAW_WIFI_CAMERA_CATALOG: CCTVFormFactorVariantDefinition[] = [
 ];
 
 // =========================================================================
-// PTZ CAMERA MASTER CATALOG (Speed Domes & Optical Zoom - Proteq, CP Plus, Hikvision)
+// PTZ CAMERA MASTER CATALOG (Speed Domes & Optical Zoom - Prama, CP Plus, Hikvision)
 // With high precision motorized zoom and 360° continuous rotation
 // =========================================================================
 export const RAW_PTZ_CAMERA_CATALOG: CCTVFormFactorVariantDefinition[] = [
-  // 1. Proteq PTZ Cameras
+  // 1. Prama PTZ Cameras
   {
     productId: 'proteq-ptz-camera-2mp-15x',
-    name: 'Proteq 2 MP 15x Optical Zoom High Speed PTZ Dome',
+    name: 'Prama 2 MP 15x Optical Zoom High Speed PTZ Dome',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'PTZ Camera',
     resolution: '2 MP',
     indoorOutdoor: 'Outdoor',
     cameraStyle: 'Speed Dome',
-    brand: 'Proteq',
-    brandId: 'brand-proteq',
-    model: 'PRO-PTZ-2MP-15X',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PRA-PTZ-2MP-15X',
     variant: '15x Optical Zoom Speed Dome',
     specifications: '2 Megapixel 1080p, 15x Motorized Optical Zoom, 100m Infrared Night Vision, 360° Endless Pan, High Speed 200°/s Preset, IP66 Weatherproof',
-    description: 'Proteq Commercial 2 MP PTZ Speed Dome Camera with 15x optical zoom for expansive estates, perimeter gates, and commercial premises.',
+    description: 'Prama Commercial 2 MP PTZ Speed Dome Camera with 15x optical zoom for expansive estates, perimeter gates, and commercial premises.',
     basePrice: 14500,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1549465220-1a8b9238cd48?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['proteq-ptz-camera-2mp-15x']
+    legacyAliasIds: ['proteq-ptz-camera-2mp-15x', 'prama-ptz-camera-2mp-15x']
   },
   {
     productId: 'proteq-ptz-camera-4mp-25x',
-    name: 'Proteq 4 MP 25x Optical Zoom Network PTZ Camera with Laser IR',
+    name: 'Prama 4 MP 25x Optical Zoom Network PTZ Camera with Laser IR',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'PTZ Camera',
     resolution: '4 MP',
     indoorOutdoor: 'Outdoor',
     cameraStyle: 'Speed Dome',
-    brand: 'Proteq',
-    brandId: 'brand-proteq',
-    model: 'PRO-PTZ-4MP-25X',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    model: 'PRA-PTZ-4MP-25X',
     variant: '25x Laser Speed Dome',
     specifications: '4 Megapixel Quad HD, 25x Optical Zoom, 150m Laser IR Night Range, Smart AI Tracking, Auto Patrol & Preset Touring, Heavy-Duty IP67 Aluminum',
-    description: 'Proteq Flagship 4 MP Network PTZ Camera with 25x laser long-range optical zoom and autonomous target auto-tracking.',
+    description: 'Prama Flagship 4 MP Network PTZ Camera with 25x laser long-range optical zoom and autonomous target auto-tracking.',
     basePrice: 22500,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1549465220-1a8b9238cd48?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['proteq-ptz-camera-4mp-25x']
+    legacyAliasIds: ['proteq-ptz-camera-4mp-25x', 'prama-ptz-camera-4mp-25x']
   },
 
   // 2. CP Plus PTZ Cameras

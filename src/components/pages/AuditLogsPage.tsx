@@ -58,6 +58,7 @@ const ACTION_COLORS: Partial<Record<AuditLogAction, { bg: string; text: string; 
   IMAGE_CHANGED: { bg: 'bg-teal-500/10', text: 'text-teal-700', border: 'border-teal-500/20' },
   STATUS_CHANGED: { bg: 'bg-amber-500/10', text: 'text-amber-700', border: 'border-amber-500/20' },
   PROTEQ_CATALOG_SYNC: { bg: 'bg-purple-500/10', text: 'text-purple-700', border: 'border-purple-500/20' },
+  PRAMA_CATALOG_SYNC: { bg: 'bg-purple-500/10', text: 'text-purple-700', border: 'border-purple-500/20' },
   EXPENSE_CREATED: { bg: 'bg-emerald-500/10', text: 'text-emerald-700', border: 'border-emerald-500/20' },
   EXPENSE_UPDATED: { bg: 'bg-blue-500/10', text: 'text-blue-700', border: 'border-blue-500/20' },
   EXPENSE_DELETED: { bg: 'bg-rose-500/10', text: 'text-rose-700', border: 'border-rose-500/20' },
@@ -306,7 +307,7 @@ export const AuditLogsPage: React.FC = () => {
             <option value="PRODUCT_UPDATED">PRODUCT UPDATED</option>
             <option value="PRICE_CHANGED">PRICE CHANGED</option>
             <option value="IMAGE_CHANGED">IMAGE CHANGED</option>
-            <option value="PROTEQ_CATALOG_SYNC">PROTEQ CATALOG SYNC</option>
+            <option value="PRAMA_CATALOG_SYNC">PRAMA CATALOG SYNC</option>
             <option value="LOGIN">LOGIN</option>
             <option value="LOGOUT">LOGOUT</option>
             <option value="PERMISSION_CHANGE">PERMISSION CHANGE</option>

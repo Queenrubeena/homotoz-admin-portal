@@ -20,11 +20,12 @@ import { QuickPriceModal } from '../products/QuickPriceModal';
 import { QuickImageReplaceModal } from '../catalog/QuickImageReplaceModal';
 import { CatalogReadinessAudit } from '../catalog/CatalogReadinessAudit';
 import { useCatalogReadiness, isItemMissingPrice, isItemMissingImage, isItemMissingCategoryOrVariant } from '../../hooks/useCatalogReadiness';
-import { ProteqCatalogImportModal } from '../products/ProteqCatalogImportModal';
+import { PramaCatalogImportModal } from '../products/PramaCatalogImportModal';
 import { AudioDoorPhoneCatalogImportModal } from '../products/AudioDoorPhoneCatalogImportModal';
 import { CpPlusVariantManagement } from '../products/CpPlusVariantManagement';
 import { CctvFormFactorManagement, CCTVTabType } from '../products/CctvFormFactorManagement';
-import { ProteqCatalogItemTemplate } from '../../data/cctvCatalogPresets';
+import { HddCatalogManagement, HddTabGroup } from '../products/HddCatalogManagement';
+import { PramaCatalogItemTemplate } from '../../data/cctvCatalogPresets';
 import { 
   RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS,
   YashicomAudioDoorPhoneMasterTemplate 
@@ -54,7 +55,8 @@ import {
   Sparkles,
   Phone,
   Percent,
-  Video
+  Video,
+  HardDrive
 } from 'lucide-react';
 
 const MAIN_CATEGORIES: ProductCategory[] = [
@@ -99,8 +101,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const canEditProduct = isSuperAdmin || hasPermission('products', 'edit') || hasPermission('products', 'create');
 
   // Filter and Layout States
-  const [catalogActiveTab, setCatalogActiveTab] = useState<'ALL' | 'CP_PLUS_2_4_MP' | 'CCTV_FORM_FACTORS'>('ALL');
+  const [catalogActiveTab, setCatalogActiveTab] = useState<'ALL' | 'CP_PLUS_2_4_MP' | 'CCTV_FORM_FACTORS' | 'HDD_CATALOG'>('ALL');
   const [cctvSubTab, setCctvSubTab] = useState<CCTVTabType>('HD');
+  const [hddInitialGroup, setHddInitialGroup] = useState<HddTabGroup>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedCCTVGroup, setSelectedCCTVGroup] = useState<'ALL' | CCTVItemGroup>('ALL');
   const [selectedBrand, setSelectedBrand] = useState<string>('All');
@@ -120,9 +123,31 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [quickPriceProduct, setQuickPriceProduct] = useState<Product | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
-  // Available brands list
+  // Available camera / device brands list (Excludes HDD storage categories to prevent camera brand list pollution)
   const allBrands = useMemo(() => {
-    const unique = Array.from(new Set(['CP Plus', ...products.map((p) => p.brand).filter(Boolean)]));
+    const isHddBrand = (b?: string | null): boolean => {
+      if (!b) return false;
+      const lower = b.trim().toLowerCase();
+      return (
+        lower === 'wd' ||
+        lower === 'western digital' ||
+        lower === 'seagate' ||
+        lower === 'refurbished' ||
+        lower === 'refurbished hdd'
+      );
+    };
+
+    const unique = Array.from(
+      new Set([
+        'Prama',
+        'CP Plus',
+        'Hikvision',
+        ...products
+          .filter((p) => p.itemType === 'CAMERA' || (!p.itemType && (p.category === 'CCTV' || p.categoryName === 'CCTV')))
+          .map((p) => p.brand === 'Proteq' ? 'Prama' : p.brand)
+          .filter((b): b is string => Boolean(b) && !isHddBrand(b) && b.toLowerCase() !== 'proteq')
+      ])
+    );
     return ['All', ...unique.sort()];
   }, [products]);
 
@@ -271,7 +296,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   };
 
   // Bulk Import Single Item Handler with itemType-specific GST calculation
-  const handleImportSingleItem = async (item: ProteqCatalogItemTemplate) => {
+  const handleImportSingleItem = async (item: PramaCatalogItemTemplate) => {
     const hardwareGstRate = Number(settings?.defaultHardwareGst ?? 18);
     const serviceGstRate = Number(settings?.defaultServiceGst ?? 18);
     const effectiveGst = item.itemType === 'INSTALLATION' ? serviceGstRate : hardwareGstRate;
@@ -289,8 +314,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       resolution: item.resolution,
       indoorOutdoor: item.indoorOutdoor,
       cameraStyle: item.cameraStyle,
-      brandId: 'brand-proteq',
-      brand: 'Proteq',
+      brandId: 'brand-prama',
+      brand: 'Prama',
       name: item.name,
       productName: item.name,
       model: item.model,
@@ -441,22 +466,22 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             <span>Audio Door Phone Kit</span>
           </button>
 
-          {/* Quick Sync Proteq Master Catalog - SUPER_ADMIN ONLY */}
+          {/* Quick Sync Prama Master Catalog - SUPER_ADMIN ONLY */}
           <button
             type="button"
             onClick={() => {
               if (!isSuperAdmin) {
-                addToast('warning', 'Super Admin Only', 'Only SUPER_ADMIN has permission to trigger the Proteq Catalog sync.');
+                addToast('warning', 'Super Admin Only', 'Only SUPER_ADMIN has permission to trigger the Prama Catalog sync.');
                 return;
               }
               setIsImportModalOpen(true);
             }}
-            id="btn-sync-proteq-master"
+            id="btn-sync-prama-master"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-blue-50 to-indigo-50 hover:from-blue-100 hover:to-indigo-100 text-blue-700 text-xs font-bold rounded-xl border border-blue-200/90 transition-all cursor-pointer shadow-2xs"
-            title="Import or sync 21 Proteq CCTV Master items into Firestore"
+            title="Import or sync 21 Prama CCTV Master items into Firestore"
           >
             <Sparkles className="w-4 h-4 text-blue-600" />
-            <span>Sync Proteq Catalog</span>
+            <span>Sync Prama Catalog</span>
           </button>
 
           {/* CCTV Camera Management (HD, IP, WiFi, PTZ) */}
@@ -472,7 +497,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 ? 'bg-blue-600 text-white border-blue-600 shadow-blue-600/30'
                 : 'bg-gradient-to-r from-emerald-50 to-teal-50 hover:from-emerald-100 hover:to-teal-100 text-emerald-800 border-emerald-200'
             }`}
-            title="Manage HD, IP, WiFi, and PTZ Cameras across Proteq, CP Plus, and Hikvision"
+            title="Manage HD, IP, WiFi, and PTZ Cameras across Prama, CP Plus, and Hikvision"
           >
             <Camera className="w-4 h-4 text-emerald-600" />
             <span>CCTV Cameras (HD / IP / WiFi / PTZ)</span>
@@ -492,6 +517,25 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
           >
             <Video className="w-4 h-4 text-blue-600" />
             <span>CP Plus 2.4 MP</span>
+          </button>
+
+          {/* CCTV Accessories: HDD Management */}
+          <button
+            type="button"
+            onClick={() => {
+              setHddInitialGroup('REFURBISHED');
+              setCatalogActiveTab(catalogActiveTab === 'HDD_CATALOG' ? 'ALL' : 'HDD_CATALOG');
+            }}
+            id="btn-hdd-catalog-mgr"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer shadow-2xs ${
+              catalogActiveTab === 'HDD_CATALOG'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-blue-600/30'
+                : 'bg-gradient-to-r from-cyan-50 to-sky-50 hover:from-cyan-100 hover:to-sky-100 text-cyan-900 border-cyan-200'
+            }`}
+            title="Manage CCTV Accessories: Surveillance HDD Catalog (Refurbished, WD Purple, Seagate SkyHawk - 13 Models)"
+          >
+            <HardDrive className="w-4 h-4 text-cyan-700" />
+            <span>CCTV Accessories: HDD (13 Models)</span>
           </button>
 
           {/* Manage Brands */}
@@ -563,7 +607,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               catalogActiveTab === 'CCTV_FORM_FACTORS' ? 'bg-emerald-500 text-white' : 'bg-emerald-100 text-emerald-800'
             }`}
           >
-            Proteq • CP Plus • Hikvision
+            Prama • CP Plus • Hikvision
           </span>
         </button>
 
@@ -607,12 +651,38 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             3 Variants
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setHddInitialGroup('REFURBISHED');
+            setCatalogActiveTab('HDD_CATALOG');
+          }}
+          id="tab-hdd-catalog"
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            catalogActiveTab === 'HDD_CATALOG'
+              ? 'bg-cyan-700 text-white shadow-xs shadow-cyan-700/25'
+              : 'text-slate-600 hover:bg-cyan-50 hover:text-cyan-800'
+          }`}
+        >
+          <HardDrive className="w-4 h-4" />
+          <span>CCTV Accessories: HDD Catalog</span>
+          <span
+            className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+              catalogActiveTab === 'HDD_CATALOG' ? 'bg-cyan-600 text-white' : 'bg-cyan-100 text-cyan-900'
+            }`}
+          >
+            13 Variants
+          </span>
+        </button>
       </div>
 
       {catalogActiveTab === 'CCTV_FORM_FACTORS' ? (
         <CctvFormFactorManagement initialTab={cctvSubTab} onBack={() => setCatalogActiveTab('ALL')} />
       ) : catalogActiveTab === 'CP_PLUS_2_4_MP' ? (
         <CctvFormFactorManagement initialTab="HD" initialBrand="CP Plus" onBack={() => setCatalogActiveTab('ALL')} />
+      ) : catalogActiveTab === 'HDD_CATALOG' ? (
+        <HddCatalogManagement initialTab={hddInitialGroup} onBack={() => setCatalogActiveTab('ALL')} />
       ) : (
         <>
           {/* CP Plus Quick Filter Banner */}
@@ -715,7 +785,13 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       {(selectedCategory === 'CCTV' || selectedCategory === 'All') && (
         <CCTVItemGroupFilter
           selectedGroup={selectedCCTVGroup}
-          onSelectGroup={setSelectedCCTVGroup}
+          onSelectGroup={(grp) => {
+            setSelectedCCTVGroup(grp);
+            if (grp === 'STORAGE') {
+              setHddInitialGroup('REFURBISHED');
+              setCatalogActiveTab('HDD_CATALOG');
+            }
+          }}
           products={products}
         />
       )}
@@ -839,7 +915,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                     <td colSpan={8} className="px-6 py-16 text-center text-slate-400">
                       <Package className="w-10 h-10 mx-auto mb-2 text-slate-300 stroke-1" />
                       <p className="text-sm font-semibold text-slate-700">No items found in catalog</p>
-                      <p className="text-xs text-slate-400 mt-0.5">Try adjusting your category/group filter or import Proteq master presets.</p>
+                      <p className="text-xs text-slate-400 mt-0.5">Try adjusting your category/group filter or import Prama master presets.</p>
                       <div className="flex items-center justify-center gap-2 mt-4">
                         <button
                           type="button"
@@ -847,7 +923,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg text-xs font-bold transition-colors cursor-pointer border border-blue-200"
                         >
                           <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                          Import Proteq Presets
+                          Import Prama Presets
                         </button>
                         <button
                           type="button"
@@ -985,7 +1061,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
                         {/* Brand & Model */}
                         <td className="px-4 py-3.5 whitespace-nowrap">
-                          <div className="font-bold text-slate-900">{product.brand || 'Proteq'}</div>
+                          <div className="font-bold text-slate-900">{product.brand === 'Proteq' ? 'Prama' : (product.brand || 'Prama')}</div>
                           <div className="text-[11px] text-slate-500 font-mono mt-0.5">{product.model || '-'}</div>
                         </td>
 
@@ -1275,7 +1351,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                         {product.name || product.productName}
                       </h3>
                       <div className="text-[11px] text-slate-500 font-mono">
-                        {product.brand || 'Proteq'} | {product.model || '-'}
+                        {product.brand === 'Proteq' ? 'Prama' : (product.brand || 'Prama')} | {product.model || '-'}
                       </div>
                     </div>
                   </div>
@@ -1470,8 +1546,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         />
       )}
 
-      {/* Official Proteq Catalog Master Sync Modal */}
-      <ProteqCatalogImportModal
+      {/* Official Prama Catalog Master Sync Modal */}
+      <PramaCatalogImportModal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         existingProducts={products}
