@@ -114,6 +114,8 @@ export interface Product {
   variant?: string; // Resolution / Type / Finish variant
   specification?: string; // Technical specifications
   specifications?: string; // Alias for specification
+  productCost?: number; // Canonical procurement cost before profit (INR)
+  profitAmount?: number; // Canonical profit added by admin (INR)
   price: number; // Base Price before taxes (INR)
   basePrice?: number; // Base Price alias (INR)
   unitType?: ProductUnitType | string; // Unit type (Per Piece, Per Camera, Per Meter, Per Unit, Per Set)

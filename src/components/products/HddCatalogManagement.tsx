@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAdminData } from '../../context/AdminDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { Product } from '../../types';
+import { calculateCostProfitPricing, getInitialCostAndProfit, CostProfitPricing } from '../../utils/pricingUtils';
 import {
   RAW_REFURBISHED_HDD_CATALOG,
   RAW_WD_HDD_CATALOG,
@@ -56,7 +57,8 @@ export const HddCatalogManagement: React.FC<HddCatalogManagementProps> = ({
   const [formName, setFormName] = useState('');
   const [formCapacity, setFormCapacity] = useState('1 TB');
   const [formSku, setFormSku] = useState('');
-  const [formBasePrice, setFormBasePrice] = useState<number>(0);
+  const [formProductCost, setFormProductCost] = useState<number>(1800);
+  const [formProfitAmount, setFormProfitAmount] = useState<number>(500);
   const [formGstRate, setFormGstRate] = useState<number>(18);
   const [formImageUrl, setFormImageUrl] = useState('');
   const [formActive, setFormActive] = useState(true);
@@ -84,19 +86,25 @@ export const HddCatalogManagement: React.FC<HddCatalogManagementProps> = ({
   const mappedCatalog = useMemo(() => {
     return ALL_HDD_CATALOG.map((def) => {
       const live = findHddInLiveProducts(def, products);
+      const pricing = getInitialCostAndProfit(live || (def as unknown as Product), {
+        basePrice: def.basePrice
+      });
+      const cost = live?.productCost !== undefined ? live.productCost : pricing.productCost;
+      const profit = live?.profitAmount !== undefined ? live.profitAmount : pricing.profitAmount;
+      const gstRate = Number(live?.gstRate ?? live?.gstPercent ?? pricing.gstRate);
+      const computed = calculateCostProfitPricing(cost, profit, gstRate);
+
       return {
         def,
         live,
         isPersisted: !!live,
         effectiveProduct: live || (def as unknown as Product),
-        basePrice: Number(live?.basePrice ?? live?.price ?? def.basePrice),
-        gstRate: Number(live?.gstRate ?? live?.gstPercent ?? def.gstRate),
-        finalPrice:
-          Number(live?.finalCustomerPrice ?? live?.finalPrice) ||
-          Math.round(
-            Number(live?.basePrice ?? live?.price ?? def.basePrice) *
-              (1 + Number(live?.gstRate ?? live?.gstPercent ?? def.gstRate) / 100)
-          ),
+        productCost: cost,
+        profitAmount: profit,
+        basePrice: cost + profit,
+        gstRate: gstRate,
+        gstAmount: live?.gstAmount !== undefined ? live.gstAmount : computed.gstAmount,
+        finalPrice: live?.finalCustomerPrice ?? live?.finalPrice ?? computed.finalCustomerPrice,
         imageUrl: live?.imageUrl || def.imageUrl,
         imageUpdatedAt: live?.imageUpdatedAt || '',
         active: live?.active !== undefined ? live.active : def.active,
@@ -151,7 +159,8 @@ export const HddCatalogManagement: React.FC<HddCatalogManagementProps> = ({
     setFormName(item.name);
     setFormCapacity(item.capacity);
     setFormSku(item.sku);
-    setFormBasePrice(item.basePrice);
+    setFormProductCost(item.productCost);
+    setFormProfitAmount(item.profitAmount);
     setFormGstRate(item.gstRate);
     setFormImageUrl(item.imageUrl);
     setFormActive(item.active);
@@ -168,6 +177,11 @@ export const HddCatalogManagement: React.FC<HddCatalogManagementProps> = ({
     setImagePreviewUrl('');
   };
 
+  // Cost + Profit Calculation for Edit Modal Form
+  const formPricingResult = useMemo(() => {
+    return calculateCostProfitPricing(formProductCost, formProfitAmount, formGstRate);
+  }, [formProductCost, formProfitAmount, formGstRate]);
+
   // Handle local file selection
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -182,12 +196,18 @@ export const HddCatalogManagement: React.FC<HddCatalogManagementProps> = ({
   const handleSaveProduct = async () => {
     if (!editingDef) return;
 
+    if (formProductCost < 0 || isNaN(formProductCost)) {
+      addToast('error', 'Validation Error', 'Product Cost cannot be negative.');
+      return;
+    }
+    if (formProfitAmount < 0 || isNaN(formProfitAmount)) {
+      addToast('error', 'Validation Error', 'Profit cannot be negative.');
+      return;
+    }
+
     setSaveLoading(true);
     const now = new Date().toISOString();
-    const base = Number(formBasePrice) || 0;
-    const gst = Number(formGstRate) || 0;
-    const gstAmount = Math.round((base * gst) / 100);
-    const finalPrice = base + gstAmount;
+    const pricing = calculateCostProfitPricing(formProductCost, formProfitAmount, formGstRate);
 
     try {
       let finalImg = formImageUrl;
@@ -235,13 +255,16 @@ export const HddCatalogManagement: React.FC<HddCatalogManagementProps> = ({
         } Surveillance HDD`,
         sku: formSku.trim() || editingDef.sku,
         model: formSku.trim() || editingDef.model,
-        basePrice: base,
-        price: base,
-        gstRate: gst,
-        gstPercent: gst,
-        gstAmount: gstAmount,
-        finalPrice: finalPrice,
-        finalCustomerPrice: finalPrice,
+        // Canonical Cost + Profit fields
+        productCost: pricing.productCost,
+        profitAmount: pricing.profitAmount,
+        gstRate: pricing.gstRate,
+        gstPercent: pricing.gstRate,
+        gstAmount: pricing.gstAmount,
+        finalCustomerPrice: pricing.finalCustomerPrice,
+        finalPrice: pricing.finalCustomerPrice,
+        price: pricing.finalCustomerPrice,
+        basePrice: pricing.productCost + pricing.profitAmount,
         active: formActive,
         isActive: formActive,
         imageUrl: finalImg,
@@ -831,35 +854,51 @@ export const HddCatalogManagement: React.FC<HddCatalogManagementProps> = ({
                 />
               </div>
 
-              {/* Price & GST Architecture */}
+              {/* Price & GST Architecture (Cost + Profit Engine) */}
               <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between text-xs font-bold text-slate-800 border-b border-slate-200 pb-2">
                   <div className="flex items-center gap-1.5">
-                    <DollarSign className="w-4 h-4 text-emerald-600" />
-                    <span>Price & GST Settings</span>
+                    <DollarSign className="w-4 h-4 text-blue-600" />
+                    <span>Cost + Profit Pricing Architecture</span>
                   </div>
-                  <span className="text-[10px] text-slate-500 font-normal">
-                    Synced with Android live calculator
+                  <span className="text-[10px] text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                    GST calculated ONLY on Profit ({formGstRate}%)
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Unit Base Price (₹)
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Product Cost (₹) <span className="text-red-500">*</span>
                     </label>
                     <input
                       type="number"
                       min="0"
-                      step="1"
-                      value={formBasePrice}
-                      onChange={(e) => setFormBasePrice(Number(e.target.value))}
+                      step="0.01"
+                      value={formProductCost}
+                      onChange={(e) => setFormProductCost(Math.max(0, Number(e.target.value)))}
                       className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-500"
                     />
+                    <span className="text-[10px] text-slate-400 block mt-0.5">Admin cost</span>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Profit Margin (₹) <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={formProfitAmount}
+                      onChange={(e) => setFormProfitAmount(Math.max(0, Number(e.target.value)))}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-500"
+                    />
+                    <span className="text-[10px] text-slate-400 block mt-0.5">Admin profit</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
                       GST Rate (%)
                     </label>
                     <select
@@ -872,18 +911,19 @@ export const HddCatalogManagement: React.FC<HddCatalogManagementProps> = ({
                       <option value="5">5%</option>
                       <option value="0">0% (Nil / Exempt)</option>
                     </select>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">On profit only</span>
                   </div>
                 </div>
 
                 {/* Real-time Calculation Breakdown */}
-                <div className="flex items-center justify-between pt-2 border-t border-slate-200 text-xs font-mono">
-                  <div className="text-slate-500 text-[11px]">
-                    GST: ₹{Math.round((formBasePrice * formGstRate) / 100).toLocaleString('en-IN')}
+                <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono">
+                  <div className="text-slate-600 text-[11px]">
+                    Cost ₹{formProductCost.toLocaleString('en-IN')} + Profit ₹{formProfitAmount.toLocaleString('en-IN')} + GST ₹{formPricingResult.gstAmount.toFixed(2)}
                   </div>
-                  <div className="text-right">
+                  <div className="sm:text-right">
                     <span className="text-slate-500 text-[11px] mr-1">Final Customer Price:</span>
-                    <span className="font-black text-emerald-600 text-sm">
-                      ₹{Math.round(formBasePrice + (formBasePrice * formGstRate) / 100).toLocaleString('en-IN')}
+                    <span className="font-black text-blue-700 text-sm">
+                      ₹{formPricingResult.finalCustomerPrice.toLocaleString('en-IN')}
                     </span>
                   </div>
                 </div>

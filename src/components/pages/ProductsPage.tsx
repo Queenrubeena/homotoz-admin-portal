@@ -30,6 +30,11 @@ import {
   RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS,
   YashicomAudioDoorPhoneMasterTemplate 
 } from '../../data/homeSecurityPresets';
+import { 
+  calculateCostProfitPricing, 
+  getInitialCostAndProfit, 
+  CostProfitPricing 
+} from '../../utils/pricingUtils';
 import {
   Plus,
   Search,
@@ -240,24 +245,38 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   }, [products]);
 
   // Quick Price Update Handler - Saves directly to Firestore
-  const handleQuickPriceUpdate = async (productId: string, newBasePrice: number, newGstPercent: number, newUnitType: ProductUnitType) => {
+  const handleQuickPriceUpdate = async (
+    productId: string, 
+    newBasePrice: number, 
+    newGstPercent: number, 
+    newUnitType: ProductUnitType,
+    pricingUpdates?: CostProfitPricing
+  ) => {
     const existing = products.find(p => p.id === productId || p.productId === productId);
     if (!existing) return;
 
-    const gstAmt = Math.round((newBasePrice * newGstPercent) / 100);
-    const finalPrice = newBasePrice + gstAmt;
+    let pricing: CostProfitPricing;
+    if (pricingUpdates) {
+      pricing = pricingUpdates;
+    } else {
+      const initial = getInitialCostAndProfit(existing, { basePrice: newBasePrice });
+      pricing = calculateCostProfitPricing(initial.productCost, initial.profitAmount, newGstPercent);
+    }
 
     await updateProduct(
       existing.id,
       {
-        basePrice: newBasePrice,
-        price: newBasePrice,
-        gstPercent: newGstPercent,
-        gstRate: newGstPercent,
-        gstAmount: gstAmt,
-        finalPrice,
-        finalCustomerPrice: finalPrice,
-        unitType: newUnitType
+        productCost: pricing.productCost,
+        profitAmount: pricing.profitAmount,
+        gstRate: pricing.gstRate,
+        gstPercent: pricing.gstRate,
+        gstAmount: pricing.gstAmount,
+        finalCustomerPrice: pricing.finalCustomerPrice,
+        finalPrice: pricing.finalCustomerPrice,
+        price: pricing.finalCustomerPrice,
+        basePrice: pricing.productCost + pricing.profitAmount,
+        unitType: newUnitType,
+        updatedAt: new Date().toISOString()
       }
     );
   };
@@ -267,21 +286,25 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     const existing = products.find(p => p.id === productId || p.productId === productId);
     if (!existing) return;
 
-    const basePrice = existing.basePrice !== undefined ? existing.basePrice : (existing.price !== undefined ? existing.price : 0);
-    const gstAmt = Math.round((basePrice * newGstPercent) / 100);
-    const finalPrice = basePrice + gstAmt;
+    const initial = getInitialCostAndProfit(existing);
+    const pricing = calculateCostProfitPricing(initial.productCost, initial.profitAmount, newGstPercent);
 
     await updateProduct(
       existing.id,
       {
-        gstPercent: newGstPercent,
-        gstRate: newGstPercent,
-        gstAmount: gstAmt,
-        finalPrice,
-        finalCustomerPrice: finalPrice
+        productCost: pricing.productCost,
+        profitAmount: pricing.profitAmount,
+        gstRate: pricing.gstRate,
+        gstPercent: pricing.gstRate,
+        gstAmount: pricing.gstAmount,
+        finalCustomerPrice: pricing.finalCustomerPrice,
+        finalPrice: pricing.finalCustomerPrice,
+        price: pricing.finalCustomerPrice,
+        basePrice: pricing.productCost + pricing.profitAmount,
+        updatedAt: new Date().toISOString()
       }
     );
-    addToast('success', 'GST Rate Updated', `${existing.name || existing.productName} GST set to ${newGstPercent}% (Customer Price: ₹${finalPrice.toLocaleString('en-IN')})`);
+    addToast('success', 'GST Rate Updated', `${existing.name || existing.productName} GST set to ${newGstPercent}% (Customer Price: ₹${pricing.finalCustomerPrice.toLocaleString('en-IN')})`);
   };
 
   // Quick Image Save Handler - Supports File or Image URL directly to Firestore
@@ -941,10 +964,14 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                   </tr>
                 ) : (
                   filteredProducts.map((product) => {
-                    const basePrice = product.basePrice || product.price || 0;
-                    const gstPercent = product.gstPercent || product.gstRate || 18;
-                    const gstAmount = Math.round((basePrice * gstPercent) / 100);
-                    const finalPrice = product.finalCustomerPrice || product.finalPrice || (basePrice + gstAmount);
+                    const pricing = getInitialCostAndProfit(product);
+                    const productCost = product.productCost !== undefined ? product.productCost : pricing.productCost;
+                    const profitAmount = product.profitAmount !== undefined ? product.profitAmount : pricing.profitAmount;
+                    const gstPercent = product.gstRate ?? product.gstPercent ?? pricing.gstRate;
+                    const computedPricing = calculateCostProfitPricing(productCost, profitAmount, gstPercent);
+                    const basePrice = productCost + profitAmount;
+                    const gstAmount = product.gstAmount !== undefined ? product.gstAmount : computedPricing.gstAmount;
+                    const finalPrice = product.finalCustomerPrice ?? product.finalPrice ?? computedPricing.finalCustomerPrice;
                     const unitType = product.unitType || 'Per Piece';
                     const isItemActive = product.active !== undefined ? product.active : (product.isActive !== undefined ? product.isActive : true);
                     const itemGroupMeta = CCTV_ITEM_GROUPS.find(g => g.key === product.itemType);
@@ -1244,10 +1271,14 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       {viewMode === 'grid' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredProducts.map((product) => {
-            const basePrice = product.basePrice || product.price || 0;
-            const gstPercent = product.gstPercent || product.gstRate || 18;
-            const gstAmount = Math.round((basePrice * gstPercent) / 100);
-            const finalPrice = product.finalCustomerPrice || product.finalPrice || (basePrice + gstAmount);
+            const pricing = getInitialCostAndProfit(product);
+            const productCost = product.productCost !== undefined ? product.productCost : pricing.productCost;
+            const profitAmount = product.profitAmount !== undefined ? product.profitAmount : pricing.profitAmount;
+            const gstPercent = product.gstRate ?? product.gstPercent ?? pricing.gstRate;
+            const computedPricing = calculateCostProfitPricing(productCost, profitAmount, gstPercent);
+            const basePrice = productCost + profitAmount;
+            const gstAmount = product.gstAmount !== undefined ? product.gstAmount : computedPricing.gstAmount;
+            const finalPrice = product.finalCustomerPrice ?? product.finalPrice ?? computedPricing.finalCustomerPrice;
             const unitType = product.unitType || 'Per Piece';
             const isItemActive = product.active !== undefined ? product.active : (product.isActive !== undefined ? product.isActive : true);
             const itemGroupMeta = CCTV_ITEM_GROUPS.find(g => g.key === product.itemType);

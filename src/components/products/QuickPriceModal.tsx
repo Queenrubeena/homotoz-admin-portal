@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Product, ServiceItem, ProductUnitType, PRODUCT_UNIT_TYPES } from '../../types';
 import { Modal } from '../common/Modal';
-import { Loader2, Check, Sparkles, AlertCircle } from 'lucide-react';
+import { Loader2, Check, Sparkles, AlertCircle, DollarSign } from 'lucide-react';
+import { calculateCostProfitPricing, getInitialCostAndProfit, CostProfitPricing } from '../../utils/pricingUtils';
 
 const COMMON_UNIT_TYPES = [
   'Per Piece',
@@ -22,7 +23,13 @@ interface QuickPriceModalProps {
   product?: Product | null;
   item?: (Product | ServiceItem) | null;
   onClose: () => void;
-  onUpdatePrice: (id: string, newBasePrice: number, newGstPercent: number, newUnitType: any) => Promise<void>;
+  onUpdatePrice: (
+    id: string, 
+    newBasePrice: number, 
+    newGstPercent: number, 
+    newUnitType: any,
+    pricingUpdates?: CostProfitPricing
+  ) => Promise<void>;
   addToast: (type: 'success' | 'error' | 'warning' | 'info', title: string, msg: string) => void;
 }
 
@@ -46,50 +53,62 @@ export const QuickPriceModal: React.FC<QuickPriceModalProps> = ({
   const itemBrand = targetItem.brand || 'Homotoz';
   const itemCategory = targetItem.category || ('categoryName' in targetItem ? targetItem.categoryName : 'General');
 
-  const getInitialBasePrice = () => {
-    if (targetItem.basePrice !== undefined) return targetItem.basePrice;
-    if ('price' in targetItem && targetItem.price !== undefined) return targetItem.price;
-    if ('pricePerUnit' in targetItem && targetItem.pricePerUnit !== undefined) return targetItem.pricePerUnit;
-    if ('servicePrice' in targetItem && targetItem.servicePrice !== undefined) return targetItem.servicePrice;
-    return 0;
-  };
+  const initialPricing = getInitialCostAndProfit(targetItem as any, {
+    basePrice: targetItem.basePrice
+  });
 
-  const [basePrice, setBasePrice] = useState<number>(getInitialBasePrice());
-  const [gstPercent, setGstPercent] = useState<number>(targetItem.gstPercent || targetItem.gstRate || 18);
+  const [productCost, setProductCost] = useState<number>(initialPricing.productCost);
+  const [profitAmount, setProfitAmount] = useState<number>(initialPricing.profitAmount);
+  const [gstPercent, setGstPercent] = useState<number>(targetItem.gstPercent || targetItem.gstRate || initialPricing.gstRate || 18);
   const [unitType, setUnitType] = useState<string>(targetItem.unitType || 'Per Piece');
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (targetItem) {
-      setBasePrice(getInitialBasePrice());
-      setGstPercent(targetItem.gstPercent || targetItem.gstRate || 18);
+      const p = getInitialCostAndProfit(targetItem as any, {
+        basePrice: targetItem.basePrice
+      });
+      setProductCost(p.productCost);
+      setProfitAmount(p.profitAmount);
+      setGstPercent(targetItem.gstPercent || targetItem.gstRate || p.gstRate || 18);
       setUnitType(targetItem.unitType || 'Per Piece');
       setError(null);
     }
   }, [targetItem]);
 
-  const gstAmount = useMemo(() => {
-    const base = Number(basePrice) || 0;
-    const rate = Number(gstPercent) || 0;
-    return Math.round((base * rate) / 100);
-  }, [basePrice, gstPercent]);
-
-  const finalPrice = useMemo(() => {
-    return (Number(basePrice) || 0) + gstAmount;
-  }, [basePrice, gstAmount]);
+  // GST calculated ONLY on Profit, NOT on Product Cost
+  // Final Customer Price = Product Cost + Profit + GST Amount
+  const pricingResult = useMemo(() => {
+    return calculateCostProfitPricing(productCost, profitAmount, gstPercent);
+  }, [productCost, profitAmount, gstPercent]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (basePrice < 0) {
-      setError('Price cannot be negative');
+    if (productCost < 0) {
+      setError('Product Cost cannot be negative');
       return;
     }
+    if (profitAmount < 0) {
+      setError('Profit cannot be negative');
+      return;
+    }
+    if (gstPercent < 0 || gstPercent > 100) {
+      setError('GST % must be between 0% and 100%');
+      return;
+    }
+
     setIsSaving(true);
     setError(null);
     try {
-      await onUpdatePrice(targetItem.id, basePrice, gstPercent, unitType);
-      addToast('success', 'Price Updated', `New price for ${itemName} set to ₹${finalPrice} / ${unitType}`);
+      await onUpdatePrice(
+        targetItem.id, 
+        pricingResult.productCost + pricingResult.profitAmount, 
+        gstPercent, 
+        unitType,
+        pricingResult
+      );
+      addToast('success', 'Price Updated', `New price for ${itemName} set to ₹${pricingResult.finalCustomerPrice.toLocaleString('en-IN')} / ${unitType}`);
       onClose();
     } catch (err: any) {
       setError(err?.message || 'Failed to update price');
@@ -103,9 +122,9 @@ export const QuickPriceModal: React.FC<QuickPriceModalProps> = ({
     <Modal
       isOpen={true}
       onClose={onClose}
-      title="Quick Price & Unit Master Update"
-      subtitle={`Adjust authoritative pricing rates for ${itemName}`}
-      maxWidth="md"
+      title="Quick Price & Cost Master Update"
+      subtitle={`Adjust authoritative cost & profit rates for ${itemName}`}
+      maxWidth="lg"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
@@ -126,46 +145,47 @@ export const QuickPriceModal: React.FC<QuickPriceModalProps> = ({
         <div className="p-2.5 bg-blue-50/70 border border-blue-200 rounded-xl text-blue-900 text-xs flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-blue-600 shrink-0" />
           <span className="text-[11px]">
-            <strong>Production Launch:</strong> Android app loads this price live from Firestore. No hardcoded prices in app.
+            <strong>Production Pricing:</strong> GST is calculated ONLY on Profit. Final price updates live on Android.
           </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
-              Base Price (excl. GST)
+              Product Cost (₹) <span className="text-rose-500">*</span>
             </label>
             <div className="relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
               <input
                 type="number"
                 min="0"
+                step="0.01"
                 required
-                value={basePrice}
-                onChange={(e) => setBasePrice(Math.max(0, Number(e.target.value)))}
+                value={productCost}
+                onChange={(e) => setProductCost(Math.max(0, Number(e.target.value)))}
                 className="w-full pl-7 pr-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-900"
               />
             </div>
+            <p className="text-[10px] text-slate-400 mt-0.5">Procurement cost (admin editable)</p>
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-blue-800 mb-1">
-              Final Customer Price (GST inc.)
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Profit Margin (₹) <span className="text-rose-500">*</span>
             </label>
             <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-blue-500">₹</span>
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
               <input
                 type="number"
                 min="0"
-                value={finalPrice}
-                onChange={(e) => {
-                  const targetFinal = Math.max(0, Number(e.target.value));
-                  const calculatedBase = Math.round((targetFinal * 100) / (100 + Number(gstPercent || 18)));
-                  setBasePrice(calculatedBase);
-                }}
-                className="w-full pl-7 pr-3 py-2 text-xs border border-blue-300 bg-blue-50/30 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold text-blue-900"
+                step="0.01"
+                required
+                value={profitAmount}
+                onChange={(e) => setProfitAmount(Math.max(0, Number(e.target.value)))}
+                className="w-full pl-7 pr-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-900"
               />
             </div>
+            <p className="text-[10px] text-slate-400 mt-0.5">Margin before tax (admin editable)</p>
           </div>
         </div>
 
@@ -177,12 +197,13 @@ export const QuickPriceModal: React.FC<QuickPriceModalProps> = ({
               onChange={(e) => setGstPercent(Number(e.target.value))}
               className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-semibold text-slate-800"
             >
-              <option value={18}>18% (Standard CCTV, Services & Hardware)</option>
+              <option value={18}>18% (Standard Rate on Profit)</option>
               <option value={12}>12% (Telecom / Network Gear)</option>
               <option value={28}>28% (Luxury / Gate Automation)</option>
               <option value={5}>5% (Basic Sensors)</option>
               <option value={0}>0% (Exempt)</option>
             </select>
+            <p className="text-[10px] text-slate-400 mt-0.5">Applied strictly on Profit</p>
           </div>
 
           <div>
@@ -199,20 +220,24 @@ export const QuickPriceModal: React.FC<QuickPriceModalProps> = ({
           </div>
         </div>
 
-        {/* Live Calculation */}
-        <div className="p-3.5 bg-blue-50 rounded-xl border border-blue-200 flex items-center justify-between">
-          <div>
-            <div className="text-[11px] font-bold text-blue-950 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-blue-600" />
-              Authoritative Final Customer Price (GST included)
+        {/* Live Calculation Breakdown */}
+        <div className="p-4 bg-gradient-to-r from-blue-50 to-indigo-50/50 rounded-xl border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="text-[11px] font-bold text-blue-950 flex items-center gap-1.5">
+              <DollarSign className="w-3.5 h-3.5 text-blue-600" />
+              <span>Calculation Breakdown</span>
+              <span className="text-[9px] font-extrabold uppercase bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded border border-emerald-200">
+                GST on Profit Only
+              </span>
             </div>
-            <div className="text-[10px] text-slate-600">
-              Base (₹{basePrice.toLocaleString('en-IN')}) + GST {gstPercent}% (₹{gstAmount.toLocaleString('en-IN')})
+            <div className="text-xs text-slate-600 font-mono">
+              ₹{productCost.toLocaleString('en-IN')} (Cost) + ₹{profitAmount.toLocaleString('en-IN')} (Profit) + ₹{pricingResult.gstAmount.toFixed(2)} (GST {gstPercent}%)
             </div>
           </div>
-          <div className="text-right">
-            <div className="text-base font-extrabold text-blue-700">₹{finalPrice.toLocaleString('en-IN')}</div>
-            <div className="text-[10px] font-bold text-blue-600">{unitType}</div>
+          <div className="sm:text-right bg-white px-3.5 py-2 rounded-xl border border-blue-200 shadow-2xs">
+            <div className="text-[10px] font-bold text-slate-500 uppercase">Final Customer Price</div>
+            <div className="text-xl font-black text-blue-700">₹{pricingResult.finalCustomerPrice.toLocaleString('en-IN')}</div>
+            <div className="text-[10px] font-bold text-blue-600">{unitType} • Read-only</div>
           </div>
         </div>
 

@@ -20,6 +20,10 @@ import {
   RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS,
   YashicomAudioDoorPhoneMasterTemplate
 } from '../../data/homeSecurityPresets';
+import { 
+  calculateCostProfitPricing, 
+  getInitialCostAndProfit 
+} from '../../utils/pricingUtils';
 import { useAdminData } from '../../context/AdminDataContext';
 import { 
   Camera, 
@@ -91,9 +95,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const [variant, setVariant] = useState<string>('');
   const [specification, setSpecification] = useState<string>('');
   const [description, setDescription] = useState<string>('');
-  const [basePrice, setBasePrice] = useState<number>(0);
+  const [productCost, setProductCost] = useState<number>(950);
+  const [profitAmount, setProfitAmount] = useState<number>(350);
   const [unitType, setUnitType] = useState<ProductUnitType>('Per Piece');
-  const [gstPercent, setGstPercent] = useState<number>(hardwareGstRate);
+  const [gstPercent, setGstPercent] = useState<number>(hardwareGstRate || 18);
   const [imageUrl, setImageUrl] = useState<string>('');
   const [isActive, setIsActive] = useState<boolean>(true);
   const [stockStatus, setStockStatus] = useState<'In Stock' | 'Low Stock' | 'Out of Stock'>('In Stock');
@@ -161,9 +166,17 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setVariant(editingProduct.variant || '');
       setSpecification(editingProduct.specifications || editingProduct.specification || '');
       setDescription(editingProduct.description || '');
-      setBasePrice(editingProduct.basePrice ?? editingProduct.price ?? 0);
+
+      const initialPricing = getInitialCostAndProfit(editingProduct, {
+        cost: editingProduct.productCost,
+        profit: editingProduct.profitAmount,
+        basePrice: editingProduct.basePrice ?? editingProduct.price
+      });
+      setProductCost(initialPricing.productCost);
+      setProfitAmount(initialPricing.profitAmount);
+      setGstPercent(initialPricing.gstRate);
+
       setUnitType((editingProduct.unitType as ProductUnitType) || 'Per Piece');
-      setGstPercent(editingProduct.gstPercent ?? editingProduct.gstRate ?? 18);
       setImageUrl(editingProduct.imageUrl || '');
       setIsActive(editingProduct.active !== undefined ? editingProduct.active : (editingProduct.isActive !== undefined ? editingProduct.isActive : true));
       setStockStatus(editingProduct.stockStatus || 'In Stock');
@@ -195,9 +208,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setVariant('');
       setSpecification('');
       setDescription('');
-      setBasePrice(0);
+      setProductCost(950);
+      setProfitAmount(350);
       setUnitType('Per Piece');
-      setGstPercent(hardwareGstRate);
+      setGstPercent(hardwareGstRate || 18);
       setImageUrl('');
       setIsActive(true);
       setStockStatus('In Stock');
@@ -248,7 +262,13 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setVariant(t.variant);
       setSpecification(t.specifications);
       setDescription(t.description);
-      setBasePrice(t.basePrice);
+      const presetPricing = getInitialCostAndProfit({
+        basePrice: t.basePrice,
+        price: t.basePrice,
+        gstRate: t.gstRate
+      });
+      setProductCost(presetPricing.productCost);
+      setProfitAmount(presetPricing.profitAmount);
       setUnitType(t.unitType);
       setGstPercent(t.gstRate);
       setImageUrl(t.imageUrl);
@@ -273,7 +293,13 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setVariant(yashicom.variant);
       setSpecification(yashicom.specifications);
       setDescription(yashicom.description);
-      setBasePrice(yashicom.basePrice);
+      const presetPricing = getInitialCostAndProfit({
+        basePrice: yashicom.basePrice,
+        price: yashicom.basePrice,
+        gstRate: effectiveGst
+      });
+      setProductCost(presetPricing.productCost);
+      setProfitAmount(presetPricing.profitAmount);
       setUnitType(yashicom.unitType);
       setGstPercent(effectiveGst);
       setImageUrl(yashicom.imageUrl);
@@ -284,17 +310,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     }
   };
 
-  // Dynamic Price Calculations
-  const calculatedGst = useMemo(() => {
-    const base = Number(basePrice) || 0;
-    const gst = Number(gstPercent) || 0;
-    return Math.round((base * gst) / 100);
-  }, [basePrice, gstPercent]);
-
-  const calculatedFinal = useMemo(() => {
-    const base = Number(basePrice) || 0;
-    return base + calculatedGst;
-  }, [basePrice, calculatedGst]);
+  // Dynamic Cost + Profit Pricing Calculations
+  // GST Amount = Profit × GST Rate (GST calculated ONLY on Profit, NOT on Product Cost)
+  // Final Customer Price = Product Cost + Profit + GST Amount
+  const pricingResult = useMemo(() => {
+    return calculateCostProfitPricing(productCost, profitAmount, gstPercent);
+  }, [productCost, profitAmount, gstPercent]);
 
   // Image Upload Handlers
   const handleFileSelect = (file: File) => {
@@ -341,10 +362,15 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     if (!brand.trim()) errors.brand = 'Brand name is required';
     if (!specification.trim()) errors.specification = 'Technical specifications are required';
     
-    // Numeric unit price validation before save
-    const numBasePrice = Number(basePrice);
-    if (isNaN(numBasePrice) || numBasePrice <= 0) {
-      errors.basePrice = 'Unit Price must be a valid positive number greater than ₹0';
+    // Numeric Cost & Profit validation before save (no negative values)
+    const numCost = Math.max(0, Math.round((Number(productCost) || 0) * 100) / 100);
+    const numProfit = Math.max(0, Math.round((Number(profitAmount) || 0) * 100) / 100);
+
+    if (isNaN(Number(productCost)) || Number(productCost) < 0) {
+      errors.productCost = 'Product Cost cannot be negative';
+    }
+    if (isNaN(Number(profitAmount)) || Number(profitAmount) < 0) {
+      errors.profitAmount = 'Profit cannot be negative';
     }
 
     const numGst = Number(gstPercent);
@@ -376,6 +402,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       : imageUrl.trim();
 
     try {
+      const activePricing = calculateCostProfitPricing(numCost, numProfit, numGst);
+
       await onSubmitProduct(
         {
           name: name.trim(),
@@ -396,18 +424,23 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           specification: specification.trim(),
           specifications: specification.trim(),
           description: description.trim(),
-          basePrice: numBasePrice,
-          price: numBasePrice,
+          // Canonical Cost + Profit fields
+          productCost: activePricing.productCost,
+          profitAmount: activePricing.profitAmount,
+          gstRate: activePricing.gstRate,
+          gstPercent: activePricing.gstRate,
+          gstAmount: activePricing.gstAmount,
+          finalCustomerPrice: activePricing.finalCustomerPrice,
+          // Backwards compatibility
+          finalPrice: activePricing.finalCustomerPrice,
+          price: activePricing.finalCustomerPrice,
+          basePrice: activePricing.productCost + activePricing.profitAmount,
           unitType: unitType,
-          gstRate: numGst,
-          gstPercent: numGst,
-          gstAmount: calculatedGst,
-          finalPrice: calculatedFinal,
-          finalCustomerPrice: calculatedFinal,
           imageUrl: finalImageString,
           active: isActive,
           isActive: isActive,
-          stockStatus: stockStatus
+          stockStatus: stockStatus,
+          updatedAt: new Date().toISOString()
         },
         selectedRawFile || undefined,
         (step) => {
@@ -837,14 +870,85 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           )}
         </div>
 
-        {/* SECTION 5: PRICING, GST & UNIT TYPE */}
+        {/* SECTION 5: PRICING, GST & UNIT TYPE (COST + PROFIT FORMULA) */}
         <div className="pt-2 border-t border-slate-100 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Pricing & Unit Master</span>
-            <span className="text-[11px] text-slate-500">Live Customer Invoicing Computation</span>
+            <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Cost & Profit Pricing Engine
+            </span>
+            <span className="text-[11px] text-blue-700 font-semibold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+              GST calculated ONLY on Profit ({gstPercent}%)
+            </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+            {/* Product Cost */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Product Cost (₹) <span className="text-rose-500">*</span>
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={productCost}
+                  onChange={(e) => setProductCost(Math.max(0, Number(e.target.value)))}
+                  placeholder="e.g. 950"
+                  className="w-full pl-7 pr-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-900 bg-white"
+                />
+              </div>
+              <p className="text-[10px] text-slate-400 mt-0.5">Admin procurement cost</p>
+              {fieldErrors.productCost && (
+                <p className="text-[11px] text-rose-600 mt-1 font-semibold">{fieldErrors.productCost}</p>
+              )}
+            </div>
+
+            {/* Profit Amount */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Profit Margin (₹) <span className="text-rose-500">*</span>
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={profitAmount}
+                  onChange={(e) => setProfitAmount(Math.max(0, Number(e.target.value)))}
+                  placeholder="e.g. 350"
+                  className="w-full pl-7 pr-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-900 bg-white"
+                />
+              </div>
+              <p className="text-[10px] text-slate-400 mt-0.5">Admin editable margin</p>
+              {fieldErrors.profitAmount && (
+                <p className="text-[11px] text-rose-600 mt-1 font-semibold">{fieldErrors.profitAmount}</p>
+              )}
+            </div>
+
+            {/* GST Rate */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                GST Rate (%) <span className="text-rose-500">*</span>
+              </label>
+              <select
+                value={gstPercent}
+                onChange={(e) => setGstPercent(Number(e.target.value))}
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-semibold text-slate-800"
+              >
+                <option value={18}>18% (Standard Rate on Profit)</option>
+                <option value={12}>12% (Telecom / Network Gear)</option>
+                <option value={28}>28% (Luxury / Gate Automation)</option>
+                <option value={5}>5% (Basic Sensors)</option>
+                <option value={0}>0% (Exempt)</option>
+              </select>
+              <p className="text-[10px] text-slate-400 mt-0.5">Applied strictly on Profit</p>
+            </div>
+
             {/* Unit Type */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -859,66 +963,45 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                   <option key={u} value={u}>{u}</option>
                 ))}
               </select>
-            </div>
-
-            {/* Base Price */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Unit Price (₹) <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  required
-                  value={basePrice || ''}
-                  onChange={(e) => setBasePrice(Number(e.target.value))}
-                  placeholder="0"
-                  className="w-full pl-7 pr-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-900"
-                />
-              </div>
-              {fieldErrors.basePrice && (
-                <p className="text-[11px] text-rose-600 mt-1 font-semibold">{fieldErrors.basePrice}</p>
-              )}
-            </div>
-
-            {/* GST Rate */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                GST Rate (%) <span className="text-rose-500">*</span>
-              </label>
-              <select
-                value={gstPercent}
-                onChange={(e) => setGstPercent(Number(e.target.value))}
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-semibold text-slate-800"
-              >
-                <option value={18}>18% (Hardware & Surveillance Standard)</option>
-                <option value={12}>12% (Telecom / Network Gear)</option>
-                <option value={28}>28% (Luxury / Gate Automation)</option>
-                <option value={5}>5% (Basic Sensors)</option>
-                <option value={0}>0% (Exempt)</option>
-              </select>
+              <p className="text-[10px] text-slate-400 mt-0.5">Invoicing / quoting billing unit</p>
             </div>
           </div>
 
-          {/* Pricing Summary Card */}
-          <div className="p-3.5 bg-gradient-to-r from-blue-50 to-indigo-50/60 rounded-2xl border border-blue-200 flex items-center justify-between">
-            <div className="space-y-0.5">
+          {/* Pricing Breakdown & Verification Display */}
+          <div className="p-4 bg-gradient-to-r from-blue-50 via-indigo-50/50 to-slate-50 rounded-2xl border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1.5">
               <div className="text-xs font-bold text-blue-950 flex items-center gap-1.5">
-                <DollarSign className="w-3.5 h-3.5 text-blue-600" />
-                Final Billable Price ({unitType})
+                <DollarSign className="w-4 h-4 text-blue-600" />
+                <span>Cost + Profit Formula Verification</span>
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  GST ONLY ON PROFIT
+                </span>
               </div>
-              <div className="text-[11px] text-slate-600">
-                Base ₹{basePrice.toLocaleString('en-IN')} + GST {gstPercent}% (₹{calculatedGst.toLocaleString('en-IN')})
+              <div className="text-xs text-slate-700 flex flex-wrap items-center gap-2">
+                <span className="bg-white/90 px-2 py-1 rounded-lg border border-slate-200 font-mono text-[11px]">
+                  Cost: <strong>₹{productCost.toLocaleString('en-IN')}</strong>
+                </span>
+                <span>+</span>
+                <span className="bg-white/90 px-2 py-1 rounded-lg border border-slate-200 font-mono text-[11px]">
+                  Profit: <strong>₹{profitAmount.toLocaleString('en-IN')}</strong>
+                </span>
+                <span>+</span>
+                <span className="bg-white/90 px-2 py-1 rounded-lg border border-slate-200 font-mono text-[11px] text-blue-800 font-bold">
+                  GST {gstPercent}% (Auto): <strong>₹{pricingResult.gstAmount.toFixed(2)}</strong>
+                </span>
               </div>
             </div>
-            <div className="text-right">
-              <div className="text-xl font-extrabold text-blue-700">
-                ₹{calculatedFinal.toLocaleString('en-IN')}
+
+            <div className="sm:text-right bg-white px-4 py-2.5 rounded-xl border border-blue-200 shadow-2xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Final Customer Price (App Selling Price)
               </div>
-              <div className="text-[10px] font-bold text-blue-600">{unitType}</div>
+              <div className="text-2xl font-black text-blue-700 tracking-tight">
+                ₹{pricingResult.finalCustomerPrice.toLocaleString('en-IN')}
+              </div>
+              <div className="text-[10px] font-bold text-slate-400 mt-0.5">
+                {unitType} • Read-only Auto Computed
+              </div>
             </div>
           </div>
         </div>

@@ -73,6 +73,7 @@ import { ALL_HDD_CATALOG } from '../data/hddCatalogPresets';
 import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../data/homeSecurityPresets';
 import { sanitizeFirestoreTimestamps, parseAnyDate } from '../utils/dateUtils';
 import { sanitizeForFirestore } from './adminManagementService';
+import { calculateCostProfitPricing, getInitialCostAndProfit, CostProfitPricing } from '../utils/pricingUtils';
 import { 
   filterOutDeletedOrders, 
   isOrderDeleted, 
@@ -153,9 +154,16 @@ export const INITIAL_CATEGORIES: Category[] = [
 
 export const formatProductToFirestore = (p: Partial<Product>): Record<string, any> => {
   const now = new Date().toISOString();
-  const basePrice = Number(p.price ?? p.basePrice ?? 0);
   const gstRate = Number(p.gstRate ?? p.gstPercent ?? 18);
-  const finalPrice = Number(p.finalPrice ?? Math.round(basePrice + (basePrice * gstRate) / 100));
+
+  // Canonical Cost + Profit calculation (GST calculated ONLY on Profit, NOT on Product Cost)
+  let pricing: CostProfitPricing;
+  if (p.productCost !== undefined && p.profitAmount !== undefined && !isNaN(Number(p.productCost)) && !isNaN(Number(p.profitAmount))) {
+    pricing = calculateCostProfitPricing(p.productCost, p.profitAmount, gstRate);
+  } else {
+    pricing = getInitialCostAndProfit(p);
+  }
+
   const id = p.productId || p.id || `PRD-${Date.now()}`;
   const categoryStr = p.category || p.categoryName || 'CCTV';
 
@@ -233,14 +241,18 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
     description: p.description || '',
     specification: p.specifications || p.specification || '',
     specifications: p.specifications || p.specification || '',
-    price: basePrice,
-    basePrice: basePrice,
+    // Canonical Cost + Profit pricing fields
+    productCost: pricing.productCost,
+    profitAmount: pricing.profitAmount,
+    gstRate: pricing.gstRate,
+    gstPercent: pricing.gstRate,
+    gstAmount: pricing.gstAmount,
+    finalCustomerPrice: pricing.finalCustomerPrice,
+    // Backwards compatibility fields for existing consumers
+    price: pricing.finalCustomerPrice,
+    basePrice: pricing.productCost + pricing.profitAmount,
+    finalPrice: pricing.finalCustomerPrice,
     unitType: unitType,
-    gstRate: gstRate,
-    gstPercent: gstRate,
-    gstAmount: Math.round((basePrice * gstRate) / 100),
-    finalPrice: finalPrice,
-    finalCustomerPrice: Number(p.finalCustomerPrice ?? finalPrice),
     imageUrl: p.imageUrl || '',
     imageUpdatedAt: p.imageUpdatedAt || (p.imageUrl ? (p.updatedAt || now) : ''),
     capacity: p.capacity || '',
@@ -252,8 +264,8 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
     stock: p.stock !== undefined ? Number(p.stock) : (p.currentStock !== undefined ? Number(p.currentStock) : 15),
     currentStock: p.stock !== undefined ? Number(p.stock) : (p.currentStock !== undefined ? Number(p.currentStock) : 15),
     minStockLevel: Number(p.minStockLevel ?? 5),
-    purchasePrice: p.purchasePrice !== undefined ? Number(p.purchasePrice) : Math.round(basePrice * 0.7),
-    sellingPrice: p.sellingPrice !== undefined ? Number(p.sellingPrice) : finalPrice,
+    purchasePrice: p.purchasePrice !== undefined ? Number(p.purchasePrice) : pricing.productCost,
+    sellingPrice: pricing.finalCustomerPrice,
     sku: p.sku || p.model || id,
     serialNumbers: Array.isArray(p.serialNumbers) ? p.serialNumbers : [],
     stockStatus: p.stockStatus || (
@@ -267,11 +279,21 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
 
 export const normalizeProductFromFirestore = (docData: any, docId: string): Product => {
   const id = docData.productId || docId;
-  const basePrice = Number(docData.price ?? docData.basePrice ?? 0);
   const gstRate = Number(docData.gstRate ?? docData.gstPercent ?? 18);
-  const finalPrice = Number(docData.finalPrice ?? Math.round(basePrice + (basePrice * gstRate) / 100));
   const active = docData.active !== undefined ? docData.active : (docData.isActive !== undefined ? docData.isActive : true);
   const category = docData.category || docData.categoryName || 'CCTV';
+
+  // Cost + Profit pricing normalization
+  let pricing: CostProfitPricing;
+  if (docData.productCost !== undefined && docData.profitAmount !== undefined && !isNaN(Number(docData.productCost)) && !isNaN(Number(docData.profitAmount))) {
+    pricing = calculateCostProfitPricing(docData.productCost, docData.profitAmount, gstRate);
+  } else {
+    pricing = getInitialCostAndProfit(docData);
+  }
+
+  const finalCustomerPrice = Number(docData.finalCustomerPrice ?? pricing.finalCustomerPrice);
+  const finalPrice = finalCustomerPrice;
+  const basePrice = Number(docData.basePrice ?? docData.price ?? (pricing.productCost + pricing.profitAmount));
 
   const rawProductType = typeof docData.productType === 'string' ? docData.productType.trim() : '';
   const rawSubCategory = typeof docData.subCategory === 'string' ? docData.subCategory.trim() : '';
@@ -343,14 +365,16 @@ export const normalizeProductFromFirestore = (docData: any, docId: string): Prod
     variant: docData.variant || '',
     specification: docData.specifications || docData.specification || '',
     specifications: docData.specifications || docData.specification || '',
-    price: basePrice,
+    productCost: pricing.productCost,
+    profitAmount: pricing.profitAmount,
+    price: finalCustomerPrice,
     basePrice: basePrice,
     unitType: unitType,
     gstRate: gstRate,
     gstPercent: gstRate,
-    gstAmount: Number(docData.gstAmount ?? Math.round((basePrice * gstRate) / 100)),
-    finalPrice: finalPrice,
-    finalCustomerPrice: Number(docData.finalCustomerPrice ?? finalPrice),
+    gstAmount: Number(docData.gstAmount ?? pricing.gstAmount),
+    finalPrice: finalCustomerPrice,
+    finalCustomerPrice: finalCustomerPrice,
     imageUrl: docData.imageUrl || '',
     imageUpdatedAt: docData.imageUpdatedAt || '',
     capacity: docData.capacity || '',
