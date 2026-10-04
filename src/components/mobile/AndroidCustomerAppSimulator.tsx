@@ -15,6 +15,7 @@ import {
   CCTVBrandName
 } from '../../data/cctvCatalogPresets';
 import { subscribeToOrders, isDvrProduct, extractDvrChannels, extractDvrBrand } from '../../services/firestoreService';
+import { CANONICAL_WIRE_CATALOG, findWireInLiveProducts } from '../../data/wireCatalogPresets';
 import { auth } from '../../lib/firebase';
 import { createCanonicalOrder, generateCanonicalOrderId } from '../../services/orderRepository';
 import {
@@ -300,6 +301,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
   const [cctvIncludePowerSupply, setCctvIncludePowerSupply] = useState<boolean>(true);
   const [cctvIncludeInstallation, setCctvIncludeInstallation] = useState<boolean>(true);
   const [cctvIncludeHdd, setCctvIncludeHdd] = useState<boolean>(true);
+  const [selectedWireId, setSelectedWireId] = useState<string>('cpplus-cctv-wire-meter');
 
   // Auto-switch resolution when brand changes
   useEffect(() => {
@@ -535,30 +537,40 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     );
   }, [liveCctvItems, settings, cctvCameraItem, selectedBrand, cctvCameraQty]);
 
+  // Canonical Wire Products live mapped from Firestore
+  const liveWireProducts = useMemo(() => {
+    return CANONICAL_WIRE_CATALOG.map((def) => {
+      const live = findWireInLiveProducts(def, products);
+      return (live || {
+        ...def,
+        id: def.productId,
+        basePrice: def.productCost + def.profitAmount,
+        price: def.finalCustomerPrice,
+        finalPrice: def.finalCustomerPrice,
+        imageUrl: def.imageUrl
+      }) as Product;
+    });
+  }, [products]);
+
   const cctvWireItem = useMemo(() => {
     const hwGst = Number(settings?.defaultHardwareGst ?? 18);
+    const selected = liveWireProducts.find(p => p.id === selectedWireId || p.productId === selectedWireId);
+    if (selected) return selected;
+
     return (
       liveCctvItems.find(
         (p) =>
+          p.itemType === 'WIRE' ||
           p.itemType === 'CABLE' ||
+          p.id === 'cpplus-cctv-wire-meter' ||
+          p.id === 'dlink-cctv-wire-meter' ||
+          p.id === 'alloy-cctv-wire-meter' ||
           p.id === 'proteq-hd-cable-3plus1-meter' ||
+          (p.name && p.name.toLowerCase().includes('wire')) ||
           (p.name && p.name.toLowerCase().includes('3+1'))
-      ) || {
-        id: 'proteq-hd-cable-3plus1-meter',
-        name: 'CCTV 3+1 Wire',
-        productName: 'CCTV 3+1 Wire',
-        brand: 'Proteq',
-        basePrice: 20,
-        price: 20,
-        unitType: 'Per Meter',
-        gstRate: hwGst,
-        finalPrice: Math.round(20 * (1 + hwGst / 100)),
-        active: true,
-        imageUrl: 'https://images.unsplash.com/photo-1544725176-7c40e5a71c5e?w=600&auto=format&fit=crop&q=80',
-        description: 'Solid Copper CCTV 3+1 Shielded Coaxial & Power Cable'
-      }
+      ) || liveWireProducts[0]
     );
-  }, [liveCctvItems, settings]);
+  }, [liveWireProducts, selectedWireId, liveCctvItems, settings]);
 
   const cctvPowerSupplyItem = useMemo(() => {
     const hwGst = Number(settings?.defaultHardwareGst ?? 18);
@@ -2780,7 +2792,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                         <div>
                           <div className="font-bold text-white text-xs flex items-center gap-1.5">
                             <Zap className="w-3.5 h-3.5 text-amber-400" />
-                            CCTV 3+1 Shielded Coaxial Wire
+                            CCTV 3+1 Shielded Wire ({cctvWireItem.name || 'Coaxial Wire'})
                           </div>
                           <div className="text-[10px] text-slate-400">
                             Live Rate: ₹{cctvWireItem.basePrice ?? cctvWireItem.price ?? 0} / meter
@@ -2791,7 +2803,46 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-3 pt-1">
+                      {/* 3 Wire Options Picker */}
+                      <div className="grid grid-cols-3 gap-1.5 pt-1">
+                        {liveWireProducts.map((wire) => {
+                          const isSelected = (cctvWireItem.id === wire.id || cctvWireItem.productId === wire.productId || selectedWireId === wire.id);
+                          return (
+                            <button
+                              key={wire.id}
+                              type="button"
+                              onClick={() => setSelectedWireId(wire.id)}
+                              className={`p-2 rounded-xl border text-left transition-all relative ${
+                                isSelected
+                                  ? 'bg-blue-950/80 border-blue-500 text-white shadow-sm'
+                                  : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 mb-1">
+                                {wire.imageUrl && (
+                                  <img
+                                    src={wire.imageUrl}
+                                    alt={wire.name}
+                                    className="w-5 h-5 rounded-md object-cover border border-slate-700 shrink-0"
+                                  />
+                                )}
+                                <span className="text-[10px] font-bold truncate text-slate-200">
+                                  {wire.brand}
+                                </span>
+                              </div>
+                              <div className="text-[11px] font-bold font-mono text-white">
+                                ₹{wire.basePrice ?? wire.price ?? 0}
+                                <span className="text-[9px] font-normal text-slate-400">/m</span>
+                              </div>
+                              <div className="text-[9px] text-slate-400 truncate">
+                                {(wire as any).wireType || (wire.brand.includes('Alloy') ? 'Non-Branded' : 'Branded')}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-800/80">
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
@@ -4383,6 +4434,15 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                     </option>
                     <option value="proteq-hd-dvr-4ch">
                       DVR 4 Channel (Current Base: ₹{cctvDvrItem.basePrice ?? cctvDvrItem.price ?? 0})
+                    </option>
+                    <option value="cpplus-cctv-wire-meter">
+                      CP Plus Wire (Current Base: ₹{(liveWireProducts.find(p => p.id === 'cpplus-cctv-wire-meter')?.basePrice ?? 24)} / m)
+                    </option>
+                    <option value="dlink-cctv-wire-meter">
+                      D-Link Wire (Current Base: ₹{(liveWireProducts.find(p => p.id === 'dlink-cctv-wire-meter')?.basePrice ?? 27)} / m)
+                    </option>
+                    <option value="alloy-cctv-wire-meter">
+                      Alloy Wire Non-Branded (Current Base: ₹{(liveWireProducts.find(p => p.id === 'alloy-cctv-wire-meter')?.basePrice ?? 16)} / m)
                     </option>
                     <option value="proteq-hd-cable-3plus1-meter">
                       3+1 CCTV Cable (Current Base: ₹{cctvWireItem.basePrice ?? cctvWireItem.price ?? 0} / m)

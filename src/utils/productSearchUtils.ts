@@ -147,9 +147,24 @@ export function matchProductSearch(p: Product, rawQuery: string): boolean {
     }
   }
 
-  // Prama / Proteq brand aliases
+  // Prama brand aliases (matching prama and legacy proteq ids)
   if (pBrand.includes('proteq') || pBrand.includes('prama') || pId.includes('proteq') || pProductId.includes('proteq')) {
-    aliases += ' prama proteq ';
+    aliases += ' prama ';
+  }
+
+  // D-Link brand aliases
+  if (pBrand.includes('dlink') || pBrand.includes('d-link') || pName.includes('d-link') || pName.includes('dlink') || pId.includes('dlink')) {
+    aliases += ' dlink d-link d link ';
+  }
+
+  // Alloy brand & non-branded aliases
+  if (pBrand.includes('alloy') || pWireType.includes('non-branded') || pName.includes('alloy') || pId.includes('alloy')) {
+    aliases += ' alloy non-branded non branded unbranded economy ';
+  }
+
+  // CP Plus brand aliases
+  if (pBrand.includes('cp') || pName.includes('cp plus') || pId.includes('cpplus')) {
+    aliases += ' cp plus cpplus ';
   }
 
   // Wire & Cable aliases (e.g. 3+1 pure copper, cat6, coaxial, etc.)
@@ -161,6 +176,7 @@ export function matchProductSearch(p: Product, rawQuery: string): boolean {
     pName.includes('cable') ||
     pName.includes('wire') ||
     pSpecs.includes('cable') ||
+    pSpecs.includes('wire') ||
     pSpecs.includes('copper');
   if (isWireOrCable) {
     aliases += ' wire cable wiring ';
@@ -225,7 +241,7 @@ export function matchProductSearch(p: Product, rawQuery: string): boolean {
       aliases += ' hikvision hik vision turbo hd ds-7204 ds-7208 ds-7216 7204 7208 7216 ';
     }
     if (pBrand.includes('prama') || pBrand.includes('proteq') || pId.includes('prama') || pId.includes('proteq')) {
-      aliases += ' prama proteq pra-dvr ';
+      aliases += ' prama pra-dvr ';
       if (ch === '4CH' || ch === '4') aliases += ' pra-dvr-04ch ';
       else if (ch === '8CH' || ch === '8') aliases += ' pra-dvr-08ch ';
       else if (ch === '16CH' || ch === '16') aliases += ' pra-dvr-16ch ';

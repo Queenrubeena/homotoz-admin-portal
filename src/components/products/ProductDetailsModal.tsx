@@ -23,13 +23,16 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
   const finalPrice = product.finalPrice || basePrice + gstAmount;
   const unitType = product.unitType || 'Per Piece';
   const itemGroupMeta = CCTV_ITEM_GROUPS.find(g => g.key === product.itemType);
+  const displayBrand = product.brand === 'Proteq' ? 'Prama' : (product.brand || 'Prama');
+  const displayName = (product.name || product.productName || 'Catalog Product Details').replace(/\bProteq\b/gi, 'Prama');
+  const displaySku = (product.sku || product.productId || product.id || '').replace(/^proteq-/i, 'prama-');
 
   return (
     <Modal
       isOpen={true}
       onClose={onClose}
-      title={product.name || product.productName || 'Catalog Product Details'}
-      subtitle={`SKU: ${product.id || product.productId} | Brand: ${product.brand}`}
+      title={displayName}
+      subtitle={`SKU: ${displaySku} | Brand: ${displayBrand}`}
       maxWidth="2xl"
     >
       <div className="space-y-5">
@@ -76,7 +79,7 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
 
             <div>
               <div className="text-[11px] text-slate-400 font-medium">Model / SKU:</div>
-              <div className="text-sm font-bold font-mono text-slate-900">{product.model || product.id}</div>
+              <div className="text-sm font-bold font-mono text-slate-900">{product.model || displaySku}</div>
             </div>
 
             <div>

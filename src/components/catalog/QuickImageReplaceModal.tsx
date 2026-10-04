@@ -21,7 +21,8 @@ export const QuickImageReplaceModal: React.FC<QuickImageReplaceModalProps> = ({
 }) => {
   if (!item) return null;
 
-  const itemName = 'productName' in item && item.productName ? item.productName : ('serviceName' in item ? item.serviceName : item.name || 'Item');
+  const rawItemName = 'productName' in item && item.productName ? item.productName : ('serviceName' in item ? item.serviceName : item.name || 'Item');
+  const itemName = rawItemName.replace(/\bProteq\b/gi, 'Prama');
   const itemId = 'productId' in item && item.productId ? item.productId : item.id;
   const currentImageUrl = item.imageUrl || '';
   const isMissing = isItemMissingImage(item);

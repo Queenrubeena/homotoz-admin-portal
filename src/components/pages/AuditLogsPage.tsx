@@ -366,7 +366,7 @@ export const AuditLogsPage: React.FC = () => {
 
                       <td className="px-6 py-3.5 whitespace-nowrap">
                         <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider ${actionStyle.bg} ${actionStyle.text} ${actionStyle.border}`}>
-                          {log.actionType}
+                          {log.actionType === 'PROTEQ_CATALOG_SYNC' ? 'PRAMA_CATALOG_SYNC' : log.actionType}
                         </span>
                       </td>
 
@@ -400,7 +400,7 @@ export const AuditLogsPage: React.FC = () => {
 
                       <td className="px-6 py-3.5 max-w-xs">
                         <p className="text-xs text-slate-300 truncate" title={log.description}>
-                          {log.description}
+                          {log.description?.replace(/\bProteq\b/gi, 'Prama')}
                         </p>
                       </td>
 

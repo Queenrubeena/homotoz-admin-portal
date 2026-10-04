@@ -43,14 +43,16 @@ export const QuickPriceModal: React.FC<QuickPriceModalProps> = ({
   const targetItem = item || product;
   if (!targetItem) return null;
 
-  const itemName = 'productName' in targetItem && targetItem.productName 
+  const rawItemName = 'productName' in targetItem && targetItem.productName 
     ? targetItem.productName 
     : ('serviceName' in targetItem && targetItem.serviceName 
       ? targetItem.serviceName 
       : targetItem.name || 'Item');
+  const itemName = rawItemName.replace(/\bProteq\b/gi, 'Prama');
 
   const itemId = 'productId' in targetItem && targetItem.productId ? targetItem.productId : targetItem.id;
-  const itemBrand = targetItem.brand || 'Homotoz';
+  const rawBrand = targetItem.brand || 'Homotoz';
+  const itemBrand = rawBrand === 'Proteq' ? 'Prama' : rawBrand;
   const itemCategory = targetItem.category || ('categoryName' in targetItem ? targetItem.categoryName : 'General');
 
   const initialPricing = getInitialCostAndProfit(targetItem as any, {

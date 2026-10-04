@@ -25,6 +25,7 @@ import { AudioDoorPhoneCatalogImportModal } from '../products/AudioDoorPhoneCata
 import { CpPlusVariantManagement } from '../products/CpPlusVariantManagement';
 import { CctvFormFactorManagement, CCTVTabType } from '../products/CctvFormFactorManagement';
 import { HddCatalogManagement, HddTabGroup } from '../products/HddCatalogManagement';
+import { WireCatalogManagement } from '../products/WireCatalogManagement';
 import { PramaCatalogItemTemplate } from '../../data/cctvCatalogPresets';
 import { 
   RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS,
@@ -36,7 +37,7 @@ import {
   CostProfitPricing 
 } from '../../utils/pricingUtils';
 import { matchProductSearch, highlightMatch } from '../../utils/productSearchUtils';
-import { ensureDvrCatalogInFirestore, isDvrProduct } from '../../services/firestoreService';
+import { ensureDvrCatalogInFirestore, ensureWireCatalogInFirestore, isDvrProduct } from '../../services/firestoreService';
 import {
   Plus,
   Search,
@@ -63,7 +64,8 @@ import {
   Phone,
   Percent,
   Video,
-  HardDrive
+  HardDrive,
+  Cable
 } from 'lucide-react';
 
 const MAIN_CATEGORIES: ProductCategory[] = [
@@ -81,6 +83,20 @@ const CATEGORY_ICONS: Record<ProductCategory, React.ElementType> = {
   'Home Automation': Cpu,
   'Motorized Gate': Layers
 };
+
+// 10 Duplicate/legacy product IDs confirmed safe to hide from normal Admin UI
+export const CONFIRMED_HIDDEN_DUPLICATE_IDS: ReadonlySet<string> = new Set([
+  'PRD-202',
+  'PRD-616',
+  'PRD-629',
+  'PRD-654',
+  'PRD-703',
+  'PRD-944',
+  'cpplus-hd-camera-2.4mp-basic',
+  'cpplus-hd-camera-2.4mp-mic',
+  'cpplus-hd-camera-2.4mp-colour-view-mic',
+  'proteq-hd-cable-cat6'
+]);
 
 interface ProductsPageProps {
   isAddModalOpenFromOutside?: boolean;
@@ -108,7 +124,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const canEditProduct = isSuperAdmin || hasPermission('products', 'edit') || hasPermission('products', 'create');
 
   // Filter and Layout States
-  const [catalogActiveTab, setCatalogActiveTab] = useState<'ALL' | 'CP_PLUS_2_4_MP' | 'CCTV_FORM_FACTORS' | 'HDD_CATALOG'>('ALL');
+  const [catalogActiveTab, setCatalogActiveTab] = useState<'ALL' | 'CP_PLUS_2_4_MP' | 'CCTV_FORM_FACTORS' | 'HDD_CATALOG' | 'WIRE_CATALOG'>('ALL');
   const [cctvSubTab, setCctvSubTab] = useState<CCTVTabType>('HD');
   const [hddInitialGroup, setHddInitialGroup] = useState<HddTabGroup>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -141,9 +157,10 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [quickPriceProduct, setQuickPriceProduct] = useState<Product | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
-  // Ensure DVR/NVR catalog is provisioned and present in catalog on mount
+  // Ensure DVR/NVR and Wire catalog are provisioned and present in catalog on mount
   React.useEffect(() => {
     ensureDvrCatalogInFirestore().catch(console.warn);
+    ensureWireCatalogInFirestore().catch(console.warn);
   }, []);
 
   // Available camera / device brands list (Excludes HDD storage categories to prevent camera brand list pollution)
@@ -187,8 +204,13 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     const query = effectiveQuery;
 
     if (query) {
-      // Search takes absolute priority! Search ALL products across full live Firestore catalog without filter restrictions!
-      const matched = products.filter((p) => matchProductSearch(p, query));
+      // Search takes absolute priority! Search across products while keeping confirmed duplicates hidden unless explicitly searched by exact ID
+      const matched = products.filter((p) => {
+        if (CONFIRMED_HIDDEN_DUPLICATE_IDS.has(p.id) && query !== p.id.toLowerCase()) {
+          return false;
+        }
+        return matchProductSearch(p, query);
+      });
       return matched.sort((a, b) => {
         // Direct name match sorted first, then newest
         const aName = (a.name || a.productName || '').toLowerCase();
@@ -200,6 +222,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     }
 
     const list = products.filter((p) => {
+      // Filter out confirmed duplicates from normal Admin UI
+      if (CONFIRMED_HIDDEN_DUPLICATE_IDS.has(p.id)) {
+        return false;
+      }
+
       const isDvr = isDvrProduct(p);
       const isCctv = p.category === 'CCTV' || p.categoryName === 'CCTV' || p.categoryId === 'cat-cctv' || isDvr;
 
@@ -267,10 +294,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   // Overall catalog metrics
   const catalogStats = useMemo(() => {
-    const total = products.length;
-    const active = products.filter((p) => (p.active !== undefined ? p.active : (p.isActive !== undefined ? p.isActive : true))).length;
-    const cctvCount = products.filter((p) => p.category === 'CCTV' || p.categoryName === 'CCTV').length;
-    const totalInventoryValue = products.reduce((acc, curr) => acc + (curr.finalCustomerPrice || curr.finalPrice || curr.basePrice || curr.price || 0), 0);
+    const visible = products.filter((p) => !CONFIRMED_HIDDEN_DUPLICATE_IDS.has(p.id));
+    const total = visible.length;
+    const active = visible.filter((p) => (p.active !== undefined ? p.active : (p.isActive !== undefined ? p.isActive : true))).length;
+    const cctvCount = visible.filter((p) => p.category === 'CCTV' || p.categoryName === 'CCTV').length;
+    const totalInventoryValue = visible.reduce((acc, curr) => acc + (curr.finalCustomerPrice || curr.finalPrice || curr.basePrice || curr.price || 0), 0);
     return { total, active, cctvCount, totalInventoryValue };
   }, [products]);
 
@@ -728,6 +756,27 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             13 Variants
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setCatalogActiveTab('WIRE_CATALOG')}
+          id="tab-wire-catalog"
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            catalogActiveTab === 'WIRE_CATALOG'
+              ? 'bg-indigo-700 text-white shadow-xs shadow-indigo-700/25'
+              : 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-800'
+          }`}
+        >
+          <Cable className="w-4 h-4" />
+          <span>CCTV Accessories: Wire Catalog</span>
+          <span
+            className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+              catalogActiveTab === 'WIRE_CATALOG' ? 'bg-indigo-600 text-white' : 'bg-indigo-100 text-indigo-900'
+            }`}
+          >
+            3 Products
+          </span>
+        </button>
       </div>
 
       {!effectiveQuery && catalogActiveTab === 'CCTV_FORM_FACTORS' ? (
@@ -736,6 +785,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         <CctvFormFactorManagement initialTab="HD" initialBrand="CP Plus" onBack={() => setCatalogActiveTab('ALL')} />
       ) : !effectiveQuery && catalogActiveTab === 'HDD_CATALOG' ? (
         <HddCatalogManagement initialTab={hddInitialGroup} onBack={() => setCatalogActiveTab('ALL')} />
+      ) : !effectiveQuery && catalogActiveTab === 'WIRE_CATALOG' ? (
+        <WireCatalogManagement onBack={() => setCatalogActiveTab('ALL')} onOpenProductInModal={setEditingProduct} />
       ) : (
         <>
           {/* CP Plus Quick Filter Banner */}
@@ -1118,7 +1169,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
                               <div className="flex items-center gap-1.5 flex-wrap mt-1">
                                 <span className="font-mono text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">
-                                  {highlightMatch(product.id, effectiveQuery)}
+                                  {highlightMatch(product.id.startsWith('proteq-') ? product.id.replace(/^proteq-/, 'prama-') : product.id, effectiveQuery)}
                                 </span>
 
                                 {product.variant && (
@@ -1193,7 +1244,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                             {highlightMatch(product.model || '-', effectiveQuery)}
                           </div>
                           <div className="text-[10px] text-slate-400 font-mono">
-                            SKU: {highlightMatch(product.sku || product.id, effectiveQuery)}
+                            SKU: {highlightMatch(product.sku || (product.id.startsWith('proteq-') ? product.id.replace(/^proteq-/, 'prama-') : product.id), effectiveQuery)}
                           </div>
                         </td>
 
@@ -1518,7 +1569,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                           {product.name || product.productName}
                         </h3>
                         <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                          Model: {product.model || '-'} • SKU: {product.sku || product.id}
+                          Model: {product.model || '-'} • SKU: {product.sku || (product.id.startsWith('proteq-') ? product.id.replace(/^proteq-/, 'prama-') : product.id)}
                         </div>
                       </div>
                     </div>

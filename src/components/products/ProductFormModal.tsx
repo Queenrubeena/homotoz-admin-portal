@@ -127,7 +127,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           b.categoryId === `cat-${category.toLowerCase().replace(/\s+/g, '')}` ||
           b.categoryIds?.includes(`cat-${category.toLowerCase().replace(/\s+/g, '')}`);
         const isBrandActive = b.active !== undefined ? b.active : true;
-        return isCatMatch && isBrandActive;
+        const isNotProteq = (b.name || '').trim().toLowerCase() !== 'proteq' && (b.brandId || '').trim().toLowerCase() !== 'brand-proteq';
+        return isCatMatch && isBrandActive && isNotProteq;
       })
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
 
@@ -162,9 +163,13 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setResolution(editingProduct.resolution || '3MP');
       setIndoorOutdoor((editingProduct.indoorOutdoor as any) || 'Outdoor');
       setCameraStyle((editingProduct.cameraStyle as any) || 'Bullet');
-      setBrand(editingProduct.brand || '');
-      setBrandId(editingProduct.brandId || '');
-      setName(editingProduct.productName || editingProduct.name || '');
+      const initialBrand = editingProduct.brand === 'Proteq' ? 'Prama' : (editingProduct.brand || '');
+      const initialBrandId = editingProduct.brandId === 'brand-proteq' ? 'brand-prama' : (editingProduct.brandId || '');
+      const initialName = (editingProduct.productName || editingProduct.name || '').replace(/\bProteq\b/gi, 'Prama');
+
+      setBrand(initialBrand);
+      setBrandId(initialBrandId);
+      setName(initialName);
       setModel(editingProduct.model || '');
       setVariant(editingProduct.variant || '');
       setChannels((editingProduct as any).channels || extractDvrChannels(editingProduct) || '4CH');
@@ -195,7 +200,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       const cctvBrands = brands.filter(
         (b) =>
           (b.category === 'CCTV' || b.categoryId === 'cat-cctv') &&
-          (b.active !== undefined ? b.active : true)
+          (b.active !== undefined ? b.active : true) &&
+          (b.name || '').trim().toLowerCase() !== 'proteq'
       );
       const defaultBrand = cctvBrands.find(b => (b.name || '').toLowerCase() === 'prama') || cctvBrands[0];
 

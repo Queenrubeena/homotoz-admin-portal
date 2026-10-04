@@ -549,26 +549,30 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     // 1. Public catalog streams directly from Firestore
     const unsubProducts = subscribeToProducts((realtimeProducts) => {
       const sanitized = (realtimeProducts || []).map((p) => {
+        let mappedBrand = p.brand;
+        let mappedBrandId = p.brandId;
         if ((p.brand && p.brand.toLowerCase() === 'proteq') || (p.brandId && p.brandId.toLowerCase() === 'brand-proteq')) {
           if (p.itemType === 'STORAGE' || p.category === 'STORAGE' || p.id?.includes('hdd')) {
             const hddType = p.hddType || (p.id?.includes('wd') ? 'WD' : p.id?.includes('seagate') ? 'Seagate' : 'Refurbished');
-            return {
-              ...p,
-              brand: hddType,
-              brandId: `brand-${hddType.toLowerCase()}`,
-              hddType: hddType
-            };
+            mappedBrand = hddType;
+            mappedBrandId = `brand-${hddType.toLowerCase()}`;
+          } else {
+            mappedBrand = 'Prama';
+            mappedBrandId = 'brand-prama';
           }
-          return {
-            ...p,
-            brand: 'Prama',
-            brandId: 'brand-prama',
-            name: p.name?.replace(/proteq/gi, (m: string) => m === 'PROTEQ' ? 'PRAMA' : 'Prama') || p.name,
-            productName: p.productName?.replace(/proteq/gi, (m: string) => m === 'PROTEQ' ? 'PRAMA' : 'Prama') || p.productName,
-            description: p.description?.replace(/proteq/gi, 'Prama') || p.description
-          };
         }
-        return p;
+        const name = (p.name || '').replace(/\bProteq\b/gi, (m: string) => m === 'PROTEQ' ? 'PRAMA' : 'Prama');
+        const productName = (p.productName || '').replace(/\bProteq\b/gi, (m: string) => m === 'PROTEQ' ? 'PRAMA' : 'Prama');
+        const description = (p.description || '').replace(/\bProteq\b/gi, 'Prama');
+
+        return {
+          ...p,
+          brand: mappedBrand === 'Proteq' ? 'Prama' : mappedBrand,
+          brandId: mappedBrandId === 'brand-proteq' ? 'brand-prama' : mappedBrandId,
+          name: name || p.name,
+          productName: productName || p.productName,
+          description: description || p.description
+        };
       });
       setProducts(sanitized);
     });

@@ -103,7 +103,7 @@ export const INITIAL_ORDERS: Order[] = [
     customerAddress: 'Villa 42, Palm Meadows, Whitefield, Bengaluru - 560066',
     serviceAddress: 'Villa 42, Palm Meadows, Whitefield, Bengaluru - 560066',
     category: 'CCTV',
-    serviceName: 'Proteq 4-Channel HD Surveillance Package',
+    serviceName: 'Prama 4-Channel HD Surveillance Package',
     items: [
       {
         name: '4-Camera HD Night Vision Kit & 1TB Surveillance Storage',
@@ -116,7 +116,7 @@ export const INITIAL_ORDERS: Order[] = [
         price: 2500
       }
     ],
-    itemSummary: 'Proteq 4-Camera HD Night Vision Kit with DVR & 1TB HDD',
+    itemSummary: 'Prama 4-Camera HD Night Vision Kit with DVR & 1TB HDD',
     totalAmount: 21000,
     finalAmount: 21000,
     advancePaid: 5000,

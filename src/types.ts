@@ -27,6 +27,7 @@ export type CCTVItemGroup =
   | 'STORAGE'
   | 'POWER_SUPPLY'
   | 'CABLE'
+  | 'WIRE'
   | 'CONNECTOR'
   | 'PVC_BOX'
   | 'RACK'
@@ -46,6 +47,7 @@ export const CCTV_ITEM_GROUPS: CCTVItemGroupMeta[] = [
   { key: 'DVR_NVR', label: 'DVR / NVR', shortLabel: 'DVR/NVR', defaultUnit: 'Per Unit', description: '4 / 8 / 16 / 32 Channel Video Recorders', iconName: 'HardDrive' },
   { key: 'STORAGE', label: 'Storage / HDD', shortLabel: 'Storage', defaultUnit: 'Per Unit', description: 'Surveillance Hard Drives (500GB - 6TB+)', iconName: 'Database' },
   { key: 'POWER_SUPPLY', label: 'Power Supply', shortLabel: 'Power', defaultUnit: 'Per Unit', description: '4 / 8 / 16 Channel Camera SMPS', iconName: 'Zap' },
+  { key: 'WIRE', label: 'CCTV Wire (3+1)', shortLabel: 'Wire', defaultUnit: 'Per Meter', description: 'CP Plus, D-Link & Alloy 3+1 CCTV Coaxial Wire', iconName: 'Cable' },
   { key: 'CABLE', label: 'Cables & Wiring', shortLabel: 'Cable', defaultUnit: 'Per Meter', description: '3+1 Copper CCTV & Cat6 Network Cable', iconName: 'Cable' },
   { key: 'CONNECTOR', label: 'Connectors', shortLabel: 'Connectors', defaultUnit: 'Per Piece', description: 'BNC & DC Power Connectors', iconName: 'Cpu' },
   { key: 'PVC_BOX', label: 'PVC Junction Boxes', shortLabel: 'PVC Box', defaultUnit: 'Per Piece', description: 'Camera Weatherproof Mounting Boxes', iconName: 'Box' },
@@ -146,6 +148,7 @@ export interface Product {
   capacity?: string; // HDD Storage Capacity (e.g. 500 GB, 1 TB, 2 TB, 4 TB, 6 TB, 8 TB)
   hddType?: 'Refurbished' | 'WD' | 'Seagate' | string; // HDD Class / Brand type
   channels?: string; // DVR / NVR Channels (e.g. '4CH', '8CH', '16CH', '32CH')
+  wireType?: 'Branded' | 'Non-Branded' | string; // Wire brand type
 }
 
 export type ServiceUnitType =

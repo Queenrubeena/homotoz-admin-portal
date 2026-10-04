@@ -70,6 +70,8 @@ import {
   ALL_CCTV_CAMERA_CATALOG
 } from '../data/cctvCatalogPresets';
 import { ALL_HDD_CATALOG } from '../data/hddCatalogPresets';
+import { CANONICAL_WIRE_CATALOG, findWireInLiveProducts, isWireProduct } from '../data/wireCatalogPresets';
+export { CANONICAL_WIRE_CATALOG, findWireInLiveProducts, isWireProduct };
 import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../data/homeSecurityPresets';
 import { sanitizeFirestoreTimestamps, parseAnyDate } from '../utils/dateUtils';
 import { sanitizeForFirestore } from './adminManagementService';
@@ -187,12 +189,16 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
   if (rawItemType === 'DVR' || rawItemType === 'NVR' || rawItemType === 'RECORDER') {
     rawItemType = 'DVR_NVR';
   }
-  if (!rawItemType && (categoryStr === 'CCTV' || isDvrProduct(p))) {
+  if (rawItemType === 'WIRE' || (p as any).wireType) {
+    rawItemType = 'WIRE';
+  }
+  if (!rawItemType && (categoryStr === 'CCTV' || isDvrProduct(p) || isWireProduct(p as Product))) {
     const textToCheck = `${p.productName || ''} ${p.name || ''} ${p.model || ''} ${canonicalProductType} ${canonicalSubCategory} ${p.variant || ''}`.toUpperCase();
     if (textToCheck.includes('DVR') || textToCheck.includes('NVR') || textToCheck.includes('RECORDER')) rawItemType = 'DVR_NVR';
     else if (textToCheck.includes('HARD DISK') || textToCheck.includes('HDD') || textToCheck.includes('STORAGE') || textToCheck.includes('SURVEILLANCE HARD')) rawItemType = 'STORAGE';
     else if (textToCheck.includes('SMPS') || textToCheck.includes('POWER SUPPLY') || textToCheck.includes('ADAPTER')) rawItemType = 'POWER_SUPPLY';
-    else if (textToCheck.includes('WIRE') || textToCheck.includes('CABLE') || textToCheck.includes('CAT6') || textToCheck.includes('3+1')) rawItemType = 'CABLE';
+    else if (textToCheck.includes('WIRE')) rawItemType = 'WIRE';
+    else if (textToCheck.includes('CABLE') || textToCheck.includes('CAT6') || textToCheck.includes('3+1')) rawItemType = 'CABLE';
     else if (textToCheck.includes('BNC') || textToCheck.includes('DC CONNECTOR') || textToCheck.includes('CONNECTOR')) rawItemType = 'CONNECTOR';
     else if (textToCheck.includes('PVC') || textToCheck.includes('JUNCTION BOX') || textToCheck.includes('CAMERA BOX')) rawItemType = 'PVC_BOX';
     else if (textToCheck.includes('RACK') || textToCheck.includes('2U') || textToCheck.includes('4U') || textToCheck.includes('6U')) rawItemType = 'RACK';
@@ -201,6 +207,9 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
   }
   if (isDvrProduct(p)) {
     rawItemType = 'DVR_NVR';
+  }
+  if (isWireProduct(p as Product) && rawItemType !== 'CABLE') {
+    rawItemType = 'WIRE';
   }
 
   if (categoryStr === 'CCTV') {
@@ -220,7 +229,7 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
   // Deduce or preserve unitType
   let unitType = (p.unitType || '').trim();
   if (!unitType) {
-    if (rawItemType === 'CABLE') unitType = 'Per Meter';
+    if (rawItemType === 'CABLE' || rawItemType === 'WIRE') unitType = 'Per Meter';
     else if (rawItemType === 'INSTALLATION') unitType = 'Per Camera';
     else if (rawItemType === 'DVR_NVR' || rawItemType === 'STORAGE' || rawItemType === 'POWER_SUPPLY' || rawItemType === 'RACK') unitType = 'Per Unit';
     else unitType = 'Per Piece';
@@ -302,6 +311,7 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
     imageUpdatedAt: p.imageUpdatedAt || (p.imageUrl ? (p.updatedAt || now) : ''),
     capacity: p.capacity || '',
     hddType: p.hddType || '',
+    wireType: (p as any).wireType || '',
     channels: (p as any).channels || (isDvrProduct(p) ? extractDvrChannels(p) : '') || '',
     hasMissingImage: !p.imageUrl || p.imageUrl.trim() === '' || p.imageUrl.includes('placeholder') || p.imageUrl.includes('missing'),
     active: p.active !== undefined ? p.active : (p.isActive !== undefined ? p.isActive : true),
@@ -357,6 +367,9 @@ export const normalizeProductFromFirestore = (docData: any, docId: string): Prod
   if (itemType === 'DVR' || itemType === 'NVR' || itemType === 'RECORDER') {
     itemType = 'DVR_NVR';
   }
+  if (itemType === 'WIRE' || docData.wireType) {
+    itemType = 'WIRE';
+  }
   const isDvr = isDvrProduct(docData) || itemType === 'DVR_NVR';
   if (isDvr) {
     itemType = 'DVR_NVR';
@@ -367,7 +380,8 @@ export const normalizeProductFromFirestore = (docData: any, docId: string): Prod
     if (textToCheck.includes('DVR') || textToCheck.includes('NVR') || textToCheck.includes('RECORDER')) itemType = 'DVR_NVR';
     else if (textToCheck.includes('HARD DISK') || textToCheck.includes('HDD') || textToCheck.includes('STORAGE') || textToCheck.includes('SURVEILLANCE HARD')) itemType = 'STORAGE';
     else if (textToCheck.includes('SMPS') || textToCheck.includes('POWER SUPPLY') || textToCheck.includes('ADAPTER')) itemType = 'POWER_SUPPLY';
-    else if (textToCheck.includes('WIRE') || textToCheck.includes('CABLE') || textToCheck.includes('CAT6') || textToCheck.includes('3+1')) itemType = 'CABLE';
+    else if (textToCheck.includes('WIRE')) itemType = 'WIRE';
+    else if (textToCheck.includes('CABLE') || textToCheck.includes('CAT6') || textToCheck.includes('3+1')) itemType = 'CABLE';
     else if (textToCheck.includes('BNC') || textToCheck.includes('DC CONNECTOR') || textToCheck.includes('CONNECTOR')) itemType = 'CONNECTOR';
     else if (textToCheck.includes('PVC') || textToCheck.includes('JUNCTION BOX') || textToCheck.includes('CAMERA BOX')) itemType = 'PVC_BOX';
     else if (textToCheck.includes('RACK') || textToCheck.includes('2U') || textToCheck.includes('4U') || textToCheck.includes('6U')) itemType = 'RACK';
@@ -378,7 +392,7 @@ export const normalizeProductFromFirestore = (docData: any, docId: string): Prod
   // Deduce unitType if missing
   let unitType = docData.unitType ? String(docData.unitType).trim() : '';
   if (!unitType) {
-    if (itemType === 'CABLE') unitType = 'Per Meter';
+    if (itemType === 'CABLE' || itemType === 'WIRE') unitType = 'Per Meter';
     else if (itemType === 'INSTALLATION') unitType = 'Per Camera';
     else if (itemType === 'DVR_NVR' || itemType === 'STORAGE' || itemType === 'POWER_SUPPLY' || itemType === 'RACK') unitType = 'Per Unit';
     else unitType = 'Per Piece';
@@ -485,6 +499,7 @@ export const normalizeProductFromFirestore = (docData: any, docId: string): Prod
     imageUpdatedAt: docData.imageUpdatedAt || '',
     capacity: docData.capacity || '',
     hddType: docData.hddType || '',
+    wireType: docData.wireType || '',
     channels: normalizedChannels,
     hasMissingImage: !docData.imageUrl || String(docData.imageUrl).trim() === '' || String(docData.imageUrl).includes('placeholder'),
     description: docData.description || '',
@@ -3963,6 +3978,91 @@ export async function ensureHddCatalogInFirestore(): Promise<void> {
     }
   } catch (err) {
     console.warn('Notice ensuring HDD catalog in Firestore:', err);
+  }
+}
+
+/**
+ * Ensures the 3 Canonical Wire Catalog products (CP Plus, D-Link, Alloy Wire) exist in Firestore.
+ * CRITICAL RULES:
+ * - Preserves existing compatible product IDs (cpplus-cctv-wire-meter, dlink-cctv-wire-meter, alloy-cctv-wire-meter)
+ * - Zero duplicates
+ * - Uses setDoc with merge: true without overwriting custom prices, custom images, or active state
+ * - Canonical fields: productId, itemType='WIRE', brand, wireType, unitType='Per Meter', productCost, profitAmount, gstRate, gstAmount, finalCustomerPrice, imageUrl, imageUpdatedAt, active, updatedAt
+ */
+export async function ensureWireCatalogInFirestore(): Promise<void> {
+  try {
+    const snap = await getDocs(collection(db, COLLECTIONS.PRODUCTS));
+    const existingDocs = snap.docs.map(d => ({ id: d.id, ...d.data() } as Product));
+
+    for (const canonical of CANONICAL_WIRE_CATALOG) {
+      const live = findWireInLiveProducts(canonical, existingDocs);
+      if (!live) {
+        const pricing = calculateCostProfitPricing(canonical.productCost, canonical.profitAmount, canonical.gstRate);
+        const docRef = doc(db, COLLECTIONS.PRODUCTS, canonical.productId);
+        const now = new Date().toISOString();
+        const formatted = formatProductToFirestore({
+          id: canonical.productId,
+          productId: canonical.productId,
+          name: canonical.name,
+          productName: canonical.productName,
+          brand: canonical.brand,
+          brandId: canonical.brandId,
+          wireType: canonical.wireType,
+          itemType: 'WIRE',
+          category: 'CCTV',
+          categoryName: 'CCTV',
+          productType: 'WIRE',
+          subCategory: 'WIRE',
+          model: canonical.model,
+          sku: canonical.sku,
+          variant: canonical.variant,
+          unitType: canonical.unitType,
+          productCost: canonical.productCost,
+          profitAmount: canonical.profitAmount,
+          basePrice: canonical.productCost + canonical.profitAmount,
+          gstRate: canonical.gstRate,
+          gstPercent: canonical.gstRate,
+          gstAmount: pricing.gstAmount,
+          price: pricing.finalCustomerPrice,
+          finalPrice: pricing.finalCustomerPrice,
+          finalCustomerPrice: pricing.finalCustomerPrice,
+          imageUrl: canonical.imageUrl,
+          imageUpdatedAt: now,
+          specifications: canonical.specifications,
+          specification: canonical.specifications,
+          description: canonical.description,
+          active: canonical.active,
+          isActive: canonical.active,
+          stock: 500,
+          currentStock: 500,
+          minStockLevel: 50,
+          stockStatus: 'In Stock',
+          createdAt: now,
+          updatedAt: now
+        });
+        await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+        console.log(`[Wire Catalog]: Provisioned canonical ${canonical.name} (${canonical.productId}) into Firestore.`);
+      } else {
+        // Document exists: ensure wireType and itemType='WIRE' are safely backfilled if missing
+        const targetId = live.id || live.productId || canonical.productId;
+        const updates: Record<string, any> = {};
+        if (!live.wireType) updates.wireType = canonical.wireType;
+        if (!live.itemType || live.itemType === 'CABLE') updates.itemType = 'WIRE';
+        if (!live.unitType) updates.unitType = canonical.unitType;
+        if (live.productCost === undefined || live.profitAmount === undefined) {
+          const pricing = getInitialCostAndProfit(live, { basePrice: canonical.basePrice });
+          updates.productCost = pricing.productCost;
+          updates.profitAmount = pricing.profitAmount;
+          updates.gstAmount = pricing.gstAmount;
+          updates.finalCustomerPrice = pricing.finalCustomerPrice;
+        }
+        if (Object.keys(updates).length > 0) {
+          await setDoc(doc(db, COLLECTIONS.PRODUCTS, targetId), sanitizeForFirestore(updates), { merge: true });
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[Wire Catalog]: Notice ensuring wire catalog in Firestore:', err);
   }
 }
 
