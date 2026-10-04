@@ -289,7 +289,7 @@ export const HddCatalogManagement: React.FC<HddCatalogManagementProps> = ({
         addToast(
           'success',
           'HDD Variant Updated',
-          `Saved ${productPayload.name} (₹${base} + ${gst}% GST) to live catalog.`
+          `Saved ${productPayload.name} (₹${pricing.finalCustomerPrice.toLocaleString('en-IN')}) to live catalog.`
         );
       } else {
         // Create product document with stable unique ID

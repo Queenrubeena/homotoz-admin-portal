@@ -1468,7 +1468,7 @@ export const RAW_WIFI_CAMERA_CATALOG: CCTVFormFactorVariantDefinition[] = [
   // 2. CP Plus WiFi Cameras (EzyKam)
   {
     productId: 'cpplus-wifi-camera-2mp-pt',
-    name: 'CP Plus EzyKam 2 MP Pan-Tilt Smart WiFi Camera',
+    name: 'CP Plus EzyKam 2 MP Pan-Tilt Smart WiFi Camera (CP-E28Q)',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'WiFi Camera',
@@ -1477,14 +1477,15 @@ export const RAW_WIFI_CAMERA_CATALOG: CCTVFormFactorVariantDefinition[] = [
     cameraStyle: 'Pan-Tilt',
     brand: 'CP Plus',
     brandId: 'brand-cp-plus',
-    model: 'CP-E25A',
+    model: 'CP-E28Q',
+    sku: 'CP-E28Q',
     variant: 'Pan-Tilt Indoor',
-    specifications: '2 Megapixel 1080p, 360° Panoramic View, Two-Way Audio, Motion Detection Alerts, Alexa & Google Assistant Compatible, SD Slot up to 128GB',
-    description: 'CP Plus EzyKam 2 MP Smart Security Camera featuring 360-degree rotation and clear two-way intercom audio.',
+    specifications: '2 Megapixel 1080p, 360° Panoramic View, Two-Way Audio, Motion Detection Alerts, Alexa & Google Assistant Compatible, SD Slot up to 128GB, Model CP-E28Q / CP-E25A',
+    description: 'CP Plus EzyKam 2 MP Smart Security Camera (CP-E28Q) featuring 360-degree rotation and clear two-way intercom audio.',
     basePrice: 1699,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1585771724684-38269d6639fd?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['cpplus-wifi-camera-2mp-pt']
+    legacyAliasIds: ['cpplus-wifi-camera-2mp-pt', 'CP-E28Q', 'e28q', 'CP-E25A']
   },
   {
     productId: 'cpplus-wifi-camera-3mp-pt',

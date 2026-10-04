@@ -35,6 +35,7 @@ import {
   getInitialCostAndProfit, 
   CostProfitPricing 
 } from '../../utils/pricingUtils';
+import { matchProductSearch } from '../../utils/productSearchUtils';
 import {
   Plus,
   Search,
@@ -172,18 +173,18 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       const isCctv = p.category === 'CCTV' || p.categoryName === 'CCTV';
 
       // Category matching
-      const matchCat = selectedCategory === 'All' || p.category === selectedCategory || p.categoryName === selectedCategory;
+      const matchCat = !query || selectedCategory === 'All' || p.category === selectedCategory || p.categoryName === selectedCategory;
 
       // CCTV Item Group matching
       let matchCctvGroup = true;
-      if (selectedCategory === 'CCTV' || selectedCCTVGroup !== 'ALL') {
+      if (!query && (selectedCategory === 'CCTV' || selectedCCTVGroup !== 'ALL')) {
         if (selectedCCTVGroup !== 'ALL') {
           matchCctvGroup = isCctv && p.itemType === selectedCCTVGroup;
         }
       }
 
       // Brand matching
-      const matchBrand = selectedBrand === 'All' || p.brand === selectedBrand;
+      const matchBrand = !query || selectedBrand === 'All' || p.brand === selectedBrand;
 
       // Status matching
       const isItemActive = p.active !== undefined ? p.active : (p.isActive !== undefined ? p.isActive : true);
@@ -192,22 +193,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         (selectedStatus === 'Active' && isItemActive) ||
         (selectedStatus === 'Inactive' && !isItemActive);
 
-      // Search Query
-      const matchQuery =
-        !query ||
-        (p.name ? p.name.toLowerCase().includes(query) : false) ||
-        (p.productName ? p.productName.toLowerCase().includes(query) : false) ||
-        (p.model ? p.model.toLowerCase().includes(query) : false) ||
-        (p.id ? p.id.toLowerCase().includes(query) : false) ||
-        (p.productId ? p.productId.toLowerCase().includes(query) : false) ||
-        (p.brand ? p.brand.toLowerCase().includes(query) : false) ||
-        (p.category ? p.category.toLowerCase().includes(query) : false) ||
-        (p.itemType ? p.itemType.toLowerCase().includes(query) : false) ||
-        (p.productType ? p.productType.toLowerCase().includes(query) : false) ||
-        (p.cameraType ? p.cameraType.toLowerCase().includes(query) : false) ||
-        (p.subCategory ? p.subCategory.toLowerCase().includes(query) : false) ||
-        (p.specification ? p.specification.toLowerCase().includes(query) : false) ||
-        (p.specifications ? p.specifications.toLowerCase().includes(query) : false);
+      // Search Query via fast, accurate matcher
+      const matchQuery = matchProductSearch(p, query);
 
       return matchCat && matchCctvGroup && matchBrand && matchStatus && matchQuery;
     });
@@ -820,95 +807,137 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       )}
 
       {/* Search & Filter Toolbar */}
-      <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-        {/* Search Input */}
-        <div className="w-full lg:w-96 relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search by name, model, brand, SKU, resolution..."
-            value={localSearch}
-            onChange={(e) => setLocalSearch(e.target.value)}
-            className="w-full pl-9 pr-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 placeholder:text-slate-400 font-medium"
-          />
-          {localSearch && (
-            <button
-              type="button"
-              onClick={() => setLocalSearch('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+      <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col gap-3">
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+          {/* Search Input with Instant Matching & Clear Button */}
+          <div className="w-full lg:w-96 relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search by name, brand, model, SKU, 2MP, 4TB, wire..."
+              value={localSearch}
+              onChange={(e) => {
+                const val = e.target.value;
+                setLocalSearch(val);
+                if (val.trim()) {
+                  if (catalogActiveTab !== 'ALL') setCatalogActiveTab('ALL');
+                  if (selectedCategory !== 'All') setSelectedCategory('All');
+                  if (selectedCCTVGroup !== 'ALL') setSelectedCCTVGroup('ALL');
+                  if (selectedBrand !== 'All') setSelectedBrand('All');
+                }
+              }}
+              className="w-full pl-9 pr-9 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 placeholder:text-slate-400 font-medium transition-all"
+            />
+            {localSearch && (
+              <button
+                type="button"
+                onClick={() => setLocalSearch('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-full hover:bg-slate-200/80 transition-colors cursor-pointer"
+                title="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Filter Dropdowns */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Brand Filter */}
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+              <span className="text-[11px] text-slate-500 font-medium whitespace-nowrap">Brand:</span>
+              <select
+                value={selectedBrand}
+                onChange={(e) => setSelectedBrand(e.target.value)}
+                className="text-xs font-semibold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+              >
+                {allBrands.map((b) => (
+                  <option key={b} value={b}>{b}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Status Filter */}
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+              <span className="text-[11px] text-slate-500 font-medium whitespace-nowrap">Status:</span>
+              <select
+                value={selectedStatus}
+                onChange={(e) => setSelectedStatus(e.target.value)}
+                className="text-xs font-semibold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+              >
+                <option value="All">All Status</option>
+                <option value="Active">Active Only</option>
+                <option value="Inactive">Inactive Only</option>
+              </select>
+            </div>
+
+            {/* Sort By */}
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                className="text-xs font-semibold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+              >
+                <option value="newest">Newest Added</option>
+                <option value="name-asc">Name (A-Z)</option>
+                <option value="price-asc">Price: Low to High</option>
+                <option value="price-desc">Price: High to Low</option>
+              </select>
+            </div>
+
+            {/* View Mode Toggle */}
+            <div className="flex items-center p-0.5 bg-slate-100 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                title="Table View"
+                className={`p-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  viewMode === 'table' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <List className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                title="Grid View"
+                className={`p-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  viewMode === 'grid' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         </div>
 
-        {/* Filter Dropdowns */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Brand Filter */}
-          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
-            <span className="text-[11px] text-slate-500 font-medium whitespace-nowrap">Brand:</span>
-            <select
-              value={selectedBrand}
-              onChange={(e) => setSelectedBrand(e.target.value)}
-              className="text-xs font-semibold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
-            >
-              {allBrands.map((b) => (
-                <option key={b} value={b}>{b}</option>
-              ))}
-            </select>
+        {/* Live Search Indicator & Result Count */}
+        <div className="flex items-center justify-between text-xs px-0.5 pt-1 border-t border-slate-100">
+          <div>
+            {localSearch.trim() ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-medium text-slate-600">Search results:</span>
+                <span className="px-2 py-0.5 bg-blue-50 text-blue-700 font-bold rounded-lg border border-blue-200">
+                  {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'} found
+                </span>
+                <span className="text-slate-500">for &ldquo;<strong className="text-slate-900">{localSearch.trim()}</strong>&rdquo;</span>
+                <button
+                  type="button"
+                  onClick={() => setLocalSearch('')}
+                  className="text-blue-600 hover:text-blue-800 font-bold text-xs underline cursor-pointer ml-1 inline-flex items-center gap-0.5"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Clear</span>
+                </button>
+              </div>
+            ) : (
+              <span className="text-slate-500 font-medium">
+                Showing <strong>{filteredProducts.length}</strong> of <strong>{products.length}</strong> products
+              </span>
+            )}
           </div>
-
-          {/* Status Filter */}
-          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
-            <span className="text-[11px] text-slate-500 font-medium whitespace-nowrap">Status:</span>
-            <select
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
-              className="text-xs font-semibold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
-            >
-              <option value="All">All Status</option>
-              <option value="Active">Active Only</option>
-              <option value="Inactive">Inactive Only</option>
-            </select>
-          </div>
-
-          {/* Sort By */}
-          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
-            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="text-xs font-semibold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
-            >
-              <option value="newest">Newest Added</option>
-              <option value="name-asc">Name (A-Z)</option>
-              <option value="price-asc">Price: Low to High</option>
-              <option value="price-desc">Price: High to Low</option>
-            </select>
-          </div>
-
-          {/* View Mode Toggle */}
-          <div className="flex items-center p-0.5 bg-slate-100 rounded-xl border border-slate-200">
-            <button
-              type="button"
-              onClick={() => setViewMode('table')}
-              title="Table View"
-              className={`p-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                viewMode === 'table' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <List className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('grid')}
-              title="Grid View"
-              className={`p-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                viewMode === 'grid' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </button>
+          <div className="hidden sm:block text-[11px] text-slate-400">
+            Click product name or Edit to update details
           </div>
         </div>
       </div>
@@ -936,30 +965,51 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                 {filteredProducts.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="px-6 py-16 text-center text-slate-400">
-                      <Package className="w-10 h-10 mx-auto mb-2 text-slate-300 stroke-1" />
-                      <p className="text-sm font-semibold text-slate-700">No items found in catalog</p>
-                      <p className="text-xs text-slate-400 mt-0.5">Try adjusting your category/group filter or import Prama master presets.</p>
-                      <div className="flex items-center justify-center gap-2 mt-4">
-                        <button
-                          type="button"
-                          onClick={() => setIsImportModalOpen(true)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg text-xs font-bold transition-colors cursor-pointer border border-blue-200"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                          Import Prama Presets
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingProduct(null);
-                            setIsAddModalOpen(true);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white hover:bg-blue-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Add Product
-                        </button>
+                      <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
+                        <Search className="w-5 h-5 text-slate-400 stroke-2" />
                       </div>
+                      <p className="text-sm font-bold text-slate-800">
+                        {localSearch.trim() ? `No products matching "${localSearch.trim()}"` : 'No items found in catalog'}
+                      </p>
+                      <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
+                        {localSearch.trim()
+                          ? 'Try searching by brand (e.g. Prama, CP Plus), model (e.g. E28Q), capacity (e.g. 4TB), or camera type (e.g. WiFi, 2 MP).'
+                          : 'Try adjusting your category/group filter or import Prama master presets.'}
+                      </p>
+                      {localSearch.trim() ? (
+                        <div className="mt-4">
+                          <button
+                            type="button"
+                            onClick={() => setLocalSearch('')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer shadow-xs"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Clear Search</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-center gap-2 mt-4">
+                          <button
+                            type="button"
+                            onClick={() => setIsImportModalOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg text-xs font-bold transition-colors cursor-pointer border border-blue-200"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                            Import Prama Presets
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingProduct(null);
+                              setIsAddModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white hover:bg-blue-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Add Product
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ) : (
@@ -1014,9 +1064,14 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                             </div>
 
                             <div className="min-w-0 max-w-xs">
+                              {/* Click Product Name directly opens Edit Product Modal */}
                               <div
-                                onClick={() => setViewingProduct(product)}
+                                onClick={() => {
+                                  setEditingProduct(product);
+                                  setIsAddModalOpen(true);
+                                }}
                                 className="font-bold text-slate-900 truncate hover:text-blue-600 cursor-pointer text-xs"
+                                title="Click to edit product"
                               >
                                 {product.name || product.productName}
                               </div>
@@ -1086,10 +1141,20 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                           </div>
                         </td>
 
-                        {/* Brand & Model */}
+                        {/* Brand / Category & Model / SKU */}
                         <td className="px-4 py-3.5 whitespace-nowrap">
-                          <div className="font-bold text-slate-900">{product.brand === 'Proteq' ? 'Prama' : (product.brand || 'Prama')}</div>
-                          <div className="text-[11px] text-slate-500 font-mono mt-0.5">{product.model || '-'}</div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-slate-900">{product.brand === 'Proteq' ? 'Prama' : (product.brand || 'Prama')}</span>
+                            <span className="text-[10px] text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded font-semibold border border-blue-200">
+                              {product.category || 'CCTV'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-600 font-mono mt-0.5">
+                            {product.model || '-'}
+                          </div>
+                          <div className="text-[10px] text-slate-400 font-mono">
+                            SKU: {product.sku || product.id}
+                          </div>
                         </td>
 
                         {/* Specifications */}
@@ -1226,22 +1291,18 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                               <Eye className="w-3.5 h-3.5" />
                             </button>
 
-                            {/* Edit Product Option */}
+                            {/* Edit Product Option - Direct Modal Open */}
                             <button
                               type="button"
                               onClick={() => {
-                                if (!canEditProduct) {
-                                  addToast('warning', 'Permission Restricted', 'Only SUPER_ADMIN or authorized administrators can edit products.');
-                                  return;
-                                }
                                 setEditingProduct(product);
                                 setIsAddModalOpen(true);
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
                               title="Edit Product (Name, Brand, Category, Variant, Price, GST, Image, Status)"
                             >
-                              <Edit2 className="w-3.5 h-3.5 text-slate-700" />
-                              <span>Edit Product</span>
+                              <Edit2 className="w-3.5 h-3.5" />
+                              <span>Edit</span>
                             </button>
 
                             {/* Delete */}
@@ -1269,252 +1330,284 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       {/* PRODUCTS DISPLAY: GRID VIEW */}
       {/* ========================================================================= */}
       {viewMode === 'grid' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredProducts.map((product) => {
-            const pricing = getInitialCostAndProfit(product);
-            const productCost = product.productCost !== undefined ? product.productCost : pricing.productCost;
-            const profitAmount = product.profitAmount !== undefined ? product.profitAmount : pricing.profitAmount;
-            const gstPercent = product.gstRate ?? product.gstPercent ?? pricing.gstRate;
-            const computedPricing = calculateCostProfitPricing(productCost, profitAmount, gstPercent);
-            const basePrice = productCost + profitAmount;
-            const gstAmount = product.gstAmount !== undefined ? product.gstAmount : computedPricing.gstAmount;
-            const finalPrice = product.finalCustomerPrice ?? product.finalPrice ?? computedPricing.finalCustomerPrice;
-            const unitType = product.unitType || 'Per Piece';
-            const isItemActive = product.active !== undefined ? product.active : (product.isActive !== undefined ? product.isActive : true);
-            const itemGroupMeta = CCTV_ITEM_GROUPS.find(g => g.key === product.itemType);
-            const isMissingPrice = isItemMissingPrice(product);
-            const isMissingImg = isItemMissingImage(product);
-            const isMissingCatVar = isItemMissingCategoryOrVariant(product);
+        filteredProducts.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-12 text-center text-slate-400">
+            <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
+              <Search className="w-5 h-5 text-slate-400 stroke-2" />
+            </div>
+            <p className="text-sm font-bold text-slate-800">
+              {localSearch.trim() ? `No products matching "${localSearch.trim()}"` : 'No items found in catalog'}
+            </p>
+            <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
+              {localSearch.trim()
+                ? 'Try searching by brand (e.g. Prama, CP Plus), model (e.g. E28Q), capacity (e.g. 4TB), or camera type (e.g. WiFi, 2 MP).'
+                : 'Try adjusting your category/group filter or import catalog presets.'}
+            </p>
+            {localSearch.trim() && (
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={() => setLocalSearch('')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer shadow-xs"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Clear Search</span>
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredProducts.map((product) => {
+              const pricing = getInitialCostAndProfit(product);
+              const productCost = product.productCost !== undefined ? product.productCost : pricing.productCost;
+              const profitAmount = product.profitAmount !== undefined ? product.profitAmount : pricing.profitAmount;
+              const gstPercent = product.gstRate ?? product.gstPercent ?? pricing.gstRate;
+              const computedPricing = calculateCostProfitPricing(productCost, profitAmount, gstPercent);
+              const basePrice = productCost + profitAmount;
+              const gstAmount = product.gstAmount !== undefined ? product.gstAmount : computedPricing.gstAmount;
+              const finalPrice = product.finalCustomerPrice ?? product.finalPrice ?? computedPricing.finalCustomerPrice;
+              const unitType = product.unitType || 'Per Piece';
+              const isItemActive = product.active !== undefined ? product.active : (product.isActive !== undefined ? product.isActive : true);
+              const itemGroupMeta = CCTV_ITEM_GROUPS.find(g => g.key === product.itemType);
+              const isMissingPrice = isItemMissingPrice(product);
+              const isMissingImg = isItemMissingImage(product);
+              const isMissingCatVar = isItemMissingCategoryOrVariant(product);
 
-            return (
-              <div
-                key={product.id}
-                className={`bg-white rounded-2xl border shadow-xs hover:shadow-md transition-all flex flex-col justify-between overflow-hidden group ${
-                  isMissingPrice ? 'border-rose-300 ring-1 ring-rose-200' : (isMissingImg ? 'border-amber-300' : 'border-slate-200/90')
-                }`}
-              >
-                <div className="p-4 space-y-3">
-                  {/* Missing Price Alert Banner */}
-                  {isMissingPrice && (
-                    <div className="p-2 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between gap-2 text-rose-800">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold">
-                        <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                        <span>Missing Price (₹0 in App)</span>
+              return (
+                <div
+                  key={product.id}
+                  className={`bg-white rounded-2xl border shadow-xs hover:shadow-md transition-all flex flex-col justify-between overflow-hidden group ${
+                    isMissingPrice ? 'border-rose-300 ring-1 ring-rose-200' : (isMissingImg ? 'border-amber-300' : 'border-slate-200/90')
+                  }`}
+                >
+                  <div className="p-4 space-y-3">
+                    {/* Missing Price Alert Banner */}
+                    {isMissingPrice && (
+                      <div className="p-2 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between gap-2 text-rose-800">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                          <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                          <span>Missing Price (₹0 in App)</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setQuickPriceProduct(product)}
+                          className="px-2 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
+                        >
+                          Set Price
+                        </button>
                       </div>
+                    )}
+
+                    {/* Missing Image Alert Banner */}
+                    {isMissingImg && (
+                      <div className="p-2 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-2 text-amber-800">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                          <Camera className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <span>Missing Photo</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setQuickImageProduct(product)}
+                          className="px-2 py-0.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[10px] font-bold cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
+                        >
+                          Add Photo
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Image & Header */}
+                    <div className="flex items-start gap-3">
+                      <div
+                        onClick={() => setQuickImageProduct(product)}
+                        className={`w-16 h-16 rounded-xl overflow-hidden border shrink-0 relative cursor-pointer group/cardimg shadow-2xs ${
+                          isMissingImg
+                            ? 'border-dashed border-amber-400 bg-amber-50 hover:border-amber-500'
+                            : 'border-slate-200 bg-slate-50 hover:border-blue-400'
+                        }`}
+                        title="Click to replace image (File or URL)"
+                      >
+                        {product.imageUrl && !isMissingImg ? (
+                          <img
+                            src={product.imageUrl}
+                            alt={product.name}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center text-amber-600 bg-amber-50">
+                            <ImageIcon className="w-6 h-6 opacity-70" />
+                            <span className="text-[8px] font-bold mt-0.5">No Photo</span>
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-slate-950/65 opacity-0 group-hover/cardimg:opacity-100 flex items-center justify-center text-white transition-opacity">
+                          <Camera className="w-4 h-4" />
+                        </div>
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                            {product.category}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                            {product.brand === 'Proteq' ? 'Prama' : (product.brand || 'Prama')}
+                          </span>
+                          {product.variant && (
+                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                              {product.variant}
+                            </span>
+                          )}
+                          {product.itemType && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                              {itemGroupMeta?.shortLabel || product.itemType}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Click Product Name directly opens Edit Product Modal */}
+                        <h3
+                          onClick={() => {
+                            setEditingProduct(product);
+                            setIsAddModalOpen(true);
+                          }}
+                          className="text-xs font-bold text-slate-900 truncate hover:text-blue-600 cursor-pointer"
+                          title="Click to edit product"
+                        >
+                          {product.name || product.productName}
+                        </h3>
+                        <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                          Model: {product.model || '-'} • SKU: {product.sku || product.id}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Specs Snippet */}
+                    <p className="text-xs text-slate-600 line-clamp-2 bg-slate-50 p-2 rounded-xl border border-slate-100 font-mono text-[11px]">
+                      {product.specification || product.specifications || product.description || 'Standard specifications'}
+                    </p>
+
+                    {/* Price Banner with Direct GST Selector & Authoritative Final Price */}
+                    <div className="p-3 bg-gradient-to-r from-blue-50/90 to-indigo-50/70 rounded-xl border border-blue-100 flex flex-col gap-2">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                            Final Customer Price
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-base font-extrabold text-blue-700">₹{finalPrice.toLocaleString('en-IN')}</span>
+                            <span className="px-1.5 py-0.5 rounded text-[8px] font-extrabold uppercase bg-blue-100/90 text-blue-800">
+                              App Invoiced
+                            </span>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold text-blue-700 bg-white px-2 py-1 rounded-md border border-blue-200 shadow-2xs">
+                          {unitType}
+                        </span>
+                      </div>
+
+                      <div className="pt-2 border-t border-blue-200/50 flex items-center justify-between text-[11px] text-slate-700">
+                        <span>Base: <strong>₹{basePrice.toLocaleString('en-IN')}</strong></span>
+                        <div className="flex items-center gap-1">
+                          <span className="font-semibold text-slate-500 text-[10px]">GST:</span>
+                          <select
+                            value={gstPercent}
+                            onChange={(e) => handleQuickGstUpdate(product.id, Number(e.target.value))}
+                            className="text-xs font-bold bg-white border border-slate-300 rounded px-1.5 py-0.5 cursor-pointer text-slate-800 focus:outline-none shadow-2xs"
+                            title="Change GST Rate (Saves directly to Firestore)"
+                          >
+                            <option value={0}>0%</option>
+                            <option value={5}>5%</option>
+                            <option value={12}>12%</option>
+                            <option value={18}>18%</option>
+                            <option value={28}>28%</option>
+                          </select>
+                          <span className="font-mono text-[10px] text-slate-500">(+₹{gstAmount})</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card Actions Bar: Active/Inactive Toggle + Compact Buttons */}
+                  <div className="p-3 bg-slate-50/90 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleProductActive(product.id)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border shadow-2xs ${
+                        isItemActive
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
+                      }`}
+                      title={`Click to ${isItemActive ? 'Deactivate' : 'Activate'} (Saves live to Firestore)`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          isItemActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                        }`}
+                      />
+                      <span>{isItemActive ? 'Active' : 'Inactive'}</span>
+                    </button>
+
+                    <div className="flex items-center gap-1.5">
+                      {/* Compact Edit Price */}
                       <button
                         type="button"
                         onClick={() => setQuickPriceProduct(product)}
-                        className="px-2 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
+                        title="Quick Edit Price & GST"
                       >
-                        Set Price
+                        <DollarSign className="w-3.5 h-3.5" />
+                        <span>Price</span>
                       </button>
-                    </div>
-                  )}
 
-                  {/* Missing Image Alert Banner */}
-                  {isMissingImg && (
-                    <div className="p-2 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-2 text-amber-800">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold">
-                        <Camera className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                        <span>Missing Photo</span>
-                      </div>
+                      {/* Compact Replace Image */}
                       <button
                         type="button"
                         onClick={() => setQuickImageProduct(product)}
-                        className="px-2 py-0.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[10px] font-bold cursor-pointer transition-colors shadow-2xs whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
+                        title="Replace Product Image (File or URL)"
                       >
-                        Add Photo
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>Image</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setViewingProduct(product)}
+                        className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-white rounded-lg transition-colors cursor-pointer"
+                        title="View Details"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
+                      {/* Edit Product Option - Direct Modal Open */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingProduct(product);
+                          setIsAddModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs"
+                        title="Edit Product"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteConfirmId(product.id)}
+                        className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-white rounded-lg transition-colors cursor-pointer"
+                        title="Delete"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                  )}
-
-                  {/* Image & Header */}
-                  <div className="flex items-start gap-3">
-                    <div
-                      onClick={() => setQuickImageProduct(product)}
-                      className={`w-16 h-16 rounded-xl overflow-hidden border shrink-0 relative cursor-pointer group/cardimg shadow-2xs ${
-                        isMissingImg
-                          ? 'border-dashed border-amber-400 bg-amber-50 hover:border-amber-500'
-                          : 'border-slate-200 bg-slate-50 hover:border-blue-400'
-                      }`}
-                      title="Click to replace image (File or URL)"
-                    >
-                      {product.imageUrl && !isMissingImg ? (
-                        <img
-                          src={product.imageUrl}
-                          alt={product.name}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                          referrerPolicy="no-referrer"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center text-amber-600 bg-amber-50">
-                          <ImageIcon className="w-6 h-6 opacity-70" />
-                          <span className="text-[8px] font-bold mt-0.5">No Photo</span>
-                        </div>
-                      )}
-                      <div className="absolute inset-0 bg-slate-950/65 opacity-0 group-hover/cardimg:opacity-100 flex items-center justify-center text-white transition-opacity">
-                        <Camera className="w-4 h-4" />
-                      </div>
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap mb-1">
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                          {product.category}
-                        </span>
-                        {product.variant && (
-                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                            {product.variant}
-                          </span>
-                        )}
-                        {product.itemType && (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
-                            {itemGroupMeta?.shortLabel || product.itemType}
-                          </span>
-                        )}
-                      </div>
-
-                      <h3
-                        onClick={() => setViewingProduct(product)}
-                        className="text-xs font-bold text-slate-900 truncate hover:text-blue-600 cursor-pointer"
-                      >
-                        {product.name || product.productName}
-                      </h3>
-                      <div className="text-[11px] text-slate-500 font-mono">
-                        {product.brand === 'Proteq' ? 'Prama' : (product.brand || 'Prama')} | {product.model || '-'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Specs Snippet */}
-                  <p className="text-xs text-slate-600 line-clamp-2 bg-slate-50 p-2 rounded-xl border border-slate-100 font-mono text-[11px]">
-                    {product.specification || product.specifications || product.description || 'Standard specifications'}
-                  </p>
-
-                  {/* Price Banner with Direct GST Selector & Authoritative Final Price */}
-                  <div className="p-3 bg-gradient-to-r from-blue-50/90 to-indigo-50/70 rounded-xl border border-blue-100 flex flex-col gap-2">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                          Final Customer Price
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-base font-extrabold text-blue-700">₹{finalPrice.toLocaleString('en-IN')}</span>
-                          <span className="px-1.5 py-0.5 rounded text-[8px] font-extrabold uppercase bg-blue-100/90 text-blue-800">
-                            App Invoiced
-                          </span>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-bold text-blue-700 bg-white px-2 py-1 rounded-md border border-blue-200 shadow-2xs">
-                        {unitType}
-                      </span>
-                    </div>
-
-                    <div className="pt-2 border-t border-blue-200/50 flex items-center justify-between text-[11px] text-slate-700">
-                      <span>Base: <strong>₹{basePrice.toLocaleString('en-IN')}</strong></span>
-                      <div className="flex items-center gap-1">
-                        <span className="font-semibold text-slate-500 text-[10px]">GST:</span>
-                        <select
-                          value={gstPercent}
-                          onChange={(e) => handleQuickGstUpdate(product.id, Number(e.target.value))}
-                          className="text-xs font-bold bg-white border border-slate-300 rounded px-1.5 py-0.5 cursor-pointer text-slate-800 focus:outline-none shadow-2xs"
-                          title="Change GST Rate (Saves directly to Firestore)"
-                        >
-                          <option value={0}>0%</option>
-                          <option value={5}>5%</option>
-                          <option value={12}>12%</option>
-                          <option value={18}>18%</option>
-                          <option value={28}>28%</option>
-                        </select>
-                        <span className="font-mono text-[10px] text-slate-500">(+₹{gstAmount})</span>
-                      </div>
-                    </div>
                   </div>
                 </div>
-
-                {/* Card Actions Bar: Active/Inactive Toggle + Compact Buttons */}
-                <div className="p-3 bg-slate-50/90 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => toggleProductActive(product.id)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border shadow-2xs ${
-                      isItemActive
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                        : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
-                    }`}
-                    title={`Click to ${isItemActive ? 'Deactivate' : 'Activate'} (Saves live to Firestore)`}
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        isItemActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
-                      }`}
-                    />
-                    <span>{isItemActive ? 'Active in App' : 'Hidden'}</span>
-                  </button>
-
-                  <div className="flex items-center gap-1.5">
-                    {/* Compact Edit Price */}
-                    <button
-                      type="button"
-                      onClick={() => setQuickPriceProduct(product)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
-                      title="Quick Edit Price & GST"
-                    >
-                      <DollarSign className="w-3.5 h-3.5" />
-                      <span>Price</span>
-                    </button>
-
-                    {/* Compact Replace Image */}
-                    <button
-                      type="button"
-                      onClick={() => setQuickImageProduct(product)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
-                      title="Replace Product Image (File or URL)"
-                    >
-                      <Camera className="w-3.5 h-3.5" />
-                      <span>Image</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setViewingProduct(product)}
-                      className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-white rounded-lg transition-colors cursor-pointer"
-                      title="View Details"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                    </button>
-                    {/* Edit Product Option */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!canEditProduct) {
-                          addToast('warning', 'Permission Restricted', 'Only SUPER_ADMIN or authorized administrators can edit products.');
-                          return;
-                        }
-                        setEditingProduct(product);
-                        setIsAddModalOpen(true);
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
-                      title="Edit Product (Name, Brand, Category, Variant, Price, GST, Image, Status)"
-                    >
-                      <Edit2 className="w-3.5 h-3.5 text-slate-700" />
-                      <span>Edit Product</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteConfirmId(product.id)}
-                      className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-white rounded-lg transition-colors cursor-pointer"
-                      title="Delete"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )
       )}
         </>
       )}
