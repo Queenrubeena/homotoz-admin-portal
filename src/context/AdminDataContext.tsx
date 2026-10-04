@@ -746,9 +746,26 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     onProgress?: (step: 'compressing' | 'uploading_image' | 'upload_complete' | 'saving_firestore' | 'success') => void
   ): Promise<Product> => {
     const generatedId = (productData as any).productId || (productData as any).id || `PRD-${Math.floor(100 + Math.random() * 900)}`;
-    const base = Number(productData.basePrice ?? productData.price ?? 0);
-    const gst = Number(productData.gstPercent ?? productData.gstRate ?? 18);
-    const finalCalc = Math.round(base + (base * gst) / 100);
+
+    // Validate numeric pricing fields (no negative values, no undeclared base)
+    const rawCost = productData.productCost !== undefined 
+      ? Number(productData.productCost) 
+      : Number((productData as any).basePrice ?? productData.price ?? 0);
+    const rawProfit = productData.profitAmount !== undefined 
+      ? Number(productData.profitAmount) 
+      : 0;
+    const rawGst = Number(productData.gstRate ?? productData.gstPercent ?? 18);
+
+    const productCost = Math.max(0, !isNaN(rawCost) ? rawCost : 0);
+    const profitAmount = Math.max(0, !isNaN(rawProfit) ? rawProfit : 0);
+    const gstRate = Math.max(0, !isNaN(rawGst) ? rawGst : 18);
+
+    // Canonical Cost + Profit Formula:
+    // gstAmount = profitAmount * 0.18 (strictly on profit only)
+    // finalCustomerPrice = productCost + profitAmount + gstAmount
+    const gstAmount = Number(((profitAmount * gstRate) / 100).toFixed(2));
+    const finalCustomerPrice = Number((productCost + profitAmount + gstAmount).toFixed(2));
+    const basePrice = productCost + profitAmount;
 
     let finalImageUrl = productData.imageUrl || '';
     if (imageFile) {
@@ -809,14 +826,16 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       productName: (productData.productName || productData.name || 'New Product').trim(),
       model: (productData.model || generatedId).trim(),
       variant: (productData.variant || '').trim(),
-      basePrice: base,
-      price: base,
+      productCost: productCost,
+      profitAmount: profitAmount,
+      basePrice: basePrice,
+      price: finalCustomerPrice,
       unitType: productData.unitType || 'Per Piece',
-      gstRate: gst,
-      gstPercent: gst,
-      gstAmount: Math.round((base * gst) / 100),
-      finalPrice: productData.finalCustomerPrice || productData.finalPrice || finalCalc,
-      finalCustomerPrice: productData.finalCustomerPrice || productData.finalPrice || finalCalc,
+      gstRate: gstRate,
+      gstPercent: gstRate,
+      gstAmount: gstAmount,
+      finalPrice: finalCustomerPrice,
+      finalCustomerPrice: finalCustomerPrice,
       imageUrl: finalImageUrl,
       hasMissingImage: !finalImageUrl || finalImageUrl.includes('placeholder') || finalImageUrl.includes('missing'),
       specification: (productData.specification || productData.specifications || '').trim(),
@@ -846,16 +865,19 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         actionType: 'PRODUCT_CREATED',
         targetId: saved.productId,
         targetName: saved.productName,
-        description: `Created new catalog item "${saved.productName}" (${saved.category} / ${saved.itemType || 'Product'}) at Base Price ₹${saved.basePrice} (${saved.unitType || 'Per Piece'})`,
+        description: `Created new catalog item "${saved.productName}" (${saved.category} / ${saved.itemType || 'Product'}) at ₹${saved.finalCustomerPrice || saved.finalPrice} (${saved.unitType || 'Per Piece'})`,
         afterState: {
           productId: saved.productId,
           productName: saved.productName,
           category: saved.category,
           itemType: saved.itemType,
           brand: saved.brand,
+          productCost: saved.productCost,
+          profitAmount: saved.profitAmount,
           basePrice: saved.basePrice,
           gstRate: saved.gstRate,
           finalPrice: saved.finalPrice,
+          finalCustomerPrice: saved.finalCustomerPrice,
           unitType: saved.unitType,
           active: saved.active
         }
@@ -915,9 +937,6 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         if (p.id === id || p.productId === id) {
           oldProduct = p;
           const category = (updates.category || updates.categoryName || p.category) as ProductCategory;
-          const base = updates.basePrice !== undefined ? Number(updates.basePrice) : (updates.price !== undefined ? Number(updates.price) : Number(p.basePrice || p.price || 0));
-          const gst = updates.gstPercent !== undefined ? Number(updates.gstPercent) : (updates.gstRate !== undefined ? Number(updates.gstRate) : Number(p.gstPercent || p.gstRate || 18));
-          const finalCalc = Math.round(base + (base * gst) / 100);
           const active = updates.active !== undefined ? updates.active : (updates.isActive !== undefined ? updates.isActive : p.active);
 
           const updatedBrand = updates.brand !== undefined ? updates.brand : p.brand;
@@ -938,24 +957,26 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
             canonicalSubCategory = cctvType;
           }
 
-          // Cost + Profit Pricing Calculation (GST strictly on profit)
-          const productCost = updates.productCost !== undefined ? Number(updates.productCost) : p.productCost;
-          const profitAmount = updates.profitAmount !== undefined ? Number(updates.profitAmount) : p.profitAmount;
-          let calculatedGstAmount: number;
-          let calculatedFinalPrice: number;
+          // Canonical Cost + Profit Pricing Calculation (GST strictly on profit only)
+          // Validate numeric pricing fields before calculation
+          const rawCost = updates.productCost !== undefined 
+            ? Number(updates.productCost) 
+            : (p.productCost !== undefined ? Number(p.productCost) : Number(p.basePrice ?? p.price ?? 0));
+          const rawProfit = updates.profitAmount !== undefined 
+            ? Number(updates.profitAmount) 
+            : (p.profitAmount !== undefined ? Number(p.profitAmount) : 0);
+          const rawGst = updates.gstRate !== undefined 
+            ? Number(updates.gstRate) 
+            : (updates.gstPercent !== undefined ? Number(updates.gstPercent) : Number(p.gstRate ?? p.gstPercent ?? 18));
 
-          if (productCost !== undefined && profitAmount !== undefined && !isNaN(productCost) && !isNaN(profitAmount)) {
-            const pricing = calculateCostProfitPricing(productCost, profitAmount, gst);
-            calculatedGstAmount = pricing.gstAmount;
-            calculatedFinalPrice = pricing.finalCustomerPrice;
-          } else {
-            calculatedGstAmount = updates.gstAmount !== undefined ? Number(updates.gstAmount) : Math.round((base * gst) / 100);
-            calculatedFinalPrice = updates.finalCustomerPrice || updates.finalPrice || finalCalc;
-          }
+          const productCost = Math.max(0, !isNaN(rawCost) ? rawCost : 0);
+          const profitAmount = Math.max(0, !isNaN(rawProfit) ? rawProfit : 0);
+          const gstRate = Math.max(0, !isNaN(rawGst) ? rawGst : 18);
 
-          const calculatedBasePrice = (productCost !== undefined && profitAmount !== undefined && !isNaN(productCost) && !isNaN(profitAmount))
-            ? (productCost + profitAmount)
-            : base;
+          // Formula: gstAmount = profitAmount * (gstRate / 100); finalCustomerPrice = productCost + profitAmount + gstAmount
+          const calculatedGstAmount = Number(((profitAmount * gstRate) / 100).toFixed(2));
+          const calculatedFinalPrice = Number((productCost + profitAmount + calculatedGstAmount).toFixed(2));
+          const calculatedBasePrice = productCost + profitAmount;
 
           const updatedChannels = updates.channels !== undefined ? updates.channels : ((p as any).channels || extractDvrChannels(p) || '');
 
@@ -986,8 +1007,8 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
             basePrice: calculatedBasePrice,
             price: calculatedFinalPrice,
             unitType: updates.unitType !== undefined ? updates.unitType : (p.unitType || 'Per Piece'),
-            gstPercent: gst,
-            gstRate: gst,
+            gstPercent: gstRate,
+            gstRate: gstRate,
             gstAmount: calculatedGstAmount,
             finalPrice: calculatedFinalPrice,
             finalCustomerPrice: calculatedFinalPrice,
@@ -1021,20 +1042,20 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       try {
         const oldP: Product | undefined = oldProduct;
         if (oldP) {
-          const oldBase = oldP.basePrice ?? oldP.price ?? 0;
-          const newBase = saved.basePrice ?? saved.price ?? 0;
+          const oldPrice = oldP.finalCustomerPrice ?? oldP.finalPrice ?? 0;
+          const newPrice = saved.finalCustomerPrice ?? saved.finalPrice ?? 0;
           const oldGst = oldP.gstRate ?? oldP.gstPercent ?? 18;
           const newGst = saved.gstRate ?? saved.gstPercent ?? 18;
 
-          if (oldBase !== newBase || oldGst !== newGst) {
+          if (oldPrice !== newPrice || oldGst !== newGst) {
             await logAuditEvent({
               module: 'products',
               actionType: 'PRICE_CHANGED',
               targetId: saved.productId,
               targetName: saved.productName,
-              description: `Price changed for "${saved.productName}": Base ₹${oldBase} (GST ${oldGst}%) → Base ₹${newBase} (GST ${newGst}%, Final ₹${saved.finalPrice})`,
-              beforeState: { basePrice: oldBase, gstRate: oldGst, finalPrice: oldP.finalPrice },
-              afterState: { basePrice: newBase, gstRate: newGst, finalPrice: saved.finalPrice, unitType: saved.unitType }
+              description: `Price changed for "${saved.productName}": ₹${oldPrice} (GST ${oldGst}%) → ₹${newPrice} (GST ${newGst}%, Final ₹${saved.finalPrice})`,
+              beforeState: { basePrice: oldP.basePrice, gstRate: oldGst, finalPrice: oldP.finalPrice },
+              afterState: { basePrice: saved.basePrice, gstRate: newGst, finalPrice: saved.finalPrice, unitType: saved.unitType }
             });
           }
 
@@ -1075,6 +1096,8 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
             brand: saved.brand,
             category: saved.category,
             itemType: saved.itemType,
+            productCost: saved.productCost,
+            profitAmount: saved.profitAmount,
             basePrice: saved.basePrice,
             unitType: saved.unitType,
             active: saved.active
@@ -1087,21 +1110,31 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       return saved;
     } else {
       // If product was not in local array yet, construct and persist directly to Firestore
-      const base = updates.basePrice !== undefined ? Number(updates.basePrice) : (updates.price !== undefined ? Number(updates.price) : 0);
-      const gst = updates.gstRate !== undefined ? Number(updates.gstRate) : (updates.gstPercent !== undefined ? Number(updates.gstPercent) : 18);
-      const gstAmount = Math.round((base * gst) / 100);
-      const finalCalc = base + gstAmount;
+      const rawCost = updates.productCost !== undefined ? Number(updates.productCost) : Number(updates.basePrice ?? updates.price ?? 0);
+      const rawProfit = updates.profitAmount !== undefined ? Number(updates.profitAmount) : 0;
+      const rawGst = Number(updates.gstRate ?? updates.gstPercent ?? 18);
+
+      const productCost = Math.max(0, !isNaN(rawCost) ? rawCost : 0);
+      const profitAmount = Math.max(0, !isNaN(rawProfit) ? rawProfit : 0);
+      const gstRate = Math.max(0, !isNaN(rawGst) ? rawGst : 18);
+
+      const gstAmount = Number(((profitAmount * gstRate) / 100).toFixed(2));
+      const finalCustomerPrice = Number((productCost + profitAmount + gstAmount).toFixed(2));
+      const basePrice = productCost + profitAmount;
+
       const newProd: Partial<Product> = {
         id,
         productId: id,
         ...updates,
-        basePrice: base,
-        price: base,
-        gstRate: gst,
-        gstPercent: gst,
+        productCost,
+        profitAmount,
+        basePrice,
+        price: finalCustomerPrice,
+        gstRate,
+        gstPercent: gstRate,
         gstAmount,
-        finalPrice: updates.finalCustomerPrice || updates.finalPrice || finalCalc,
-        finalCustomerPrice: updates.finalCustomerPrice || updates.finalPrice || finalCalc,
+        finalPrice: finalCustomerPrice,
+        finalCustomerPrice: finalCustomerPrice,
         imageUrl: finalImageUrl !== undefined ? finalImageUrl : (updates.imageUrl || ''),
         active: updates.active !== undefined ? updates.active : true,
         isActive: updates.active !== undefined ? updates.active : true,
@@ -1110,7 +1143,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       const saved = await saveProductToFirestore(newProd);
       setProducts((prev) => [saved, ...prev.filter((p) => p.id !== id && p.productId !== id)]);
       if (onProgress) onProgress('success');
-      addToast('success', 'Product Updated in Firestore', `Product ${id} updated to ₹${saved.basePrice}`);
+      addToast('success', 'Product Updated in Firestore', `Product ${id} updated to ₹${saved.finalCustomerPrice || saved.basePrice}`);
       return saved;
     }
   };
