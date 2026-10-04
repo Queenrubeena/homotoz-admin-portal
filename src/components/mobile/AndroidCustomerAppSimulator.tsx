@@ -4432,8 +4432,11 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                     <option value="proteq-hd-camera-bullet-3mp">
                       Bullet Camera 3MP (Current Base: ₹{cctvCameraItem.basePrice ?? cctvCameraItem.price ?? 0})
                     </option>
+                    <option value="cpplus-hd-dvr-4ch">
+                      CP Plus NVR 4CH (Current Base: ₹{(products.find(p => p.id === 'cpplus-hd-dvr-4ch')?.basePrice ?? 2300)})
+                    </option>
                     <option value="proteq-hd-dvr-4ch">
-                      DVR 4 Channel (Current Base: ₹{cctvDvrItem.basePrice ?? cctvDvrItem.price ?? 0})
+                      Prama NVR 4CH (Current Base: ₹{(products.find(p => p.id === 'proteq-hd-dvr-4ch')?.basePrice ?? 4000)})
                     </option>
                     <option value="cpplus-cctv-wire-meter">
                       CP Plus Wire (Current Base: ₹{(liveWireProducts.find(p => p.id === 'cpplus-cctv-wire-meter')?.basePrice ?? 24)} / m)

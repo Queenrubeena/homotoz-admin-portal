@@ -26,6 +26,7 @@ import { CpPlusVariantManagement } from '../products/CpPlusVariantManagement';
 import { CctvFormFactorManagement, CCTVTabType } from '../products/CctvFormFactorManagement';
 import { HddCatalogManagement, HddTabGroup } from '../products/HddCatalogManagement';
 import { WireCatalogManagement } from '../products/WireCatalogManagement';
+import { NvrCatalogManagement } from '../products/NvrCatalogManagement';
 import { PramaCatalogItemTemplate } from '../../data/cctvCatalogPresets';
 import { 
   RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS,
@@ -124,9 +125,10 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const canEditProduct = isSuperAdmin || hasPermission('products', 'edit') || hasPermission('products', 'create');
 
   // Filter and Layout States
-  const [catalogActiveTab, setCatalogActiveTab] = useState<'ALL' | 'CP_PLUS_2_4_MP' | 'CCTV_FORM_FACTORS' | 'HDD_CATALOG' | 'WIRE_CATALOG'>('ALL');
+  const [catalogActiveTab, setCatalogActiveTab] = useState<'ALL' | 'CP_PLUS_2_4_MP' | 'CCTV_FORM_FACTORS' | 'HDD_CATALOG' | 'WIRE_CATALOG' | 'NVR_CATALOG'>('ALL');
   const [cctvSubTab, setCctvSubTab] = useState<CCTVTabType>('HD');
   const [hddInitialGroup, setHddInitialGroup] = useState<HddTabGroup>('ALL');
+  const [nvrInitialBrand, setNvrInitialBrand] = useState<'CP Plus' | 'Prama'>('CP Plus');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedCCTVGroup, setSelectedCCTVGroup] = useState<'ALL' | CCTVItemGroup>('ALL');
   const [selectedBrand, setSelectedBrand] = useState<string>('All');
@@ -777,6 +779,54 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             3 Products
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setNvrInitialBrand('CP Plus');
+            setCatalogActiveTab('NVR_CATALOG');
+          }}
+          id="tab-cpplus-nvr"
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            catalogActiveTab === 'NVR_CATALOG' && nvrInitialBrand === 'CP Plus'
+              ? 'bg-blue-700 text-white shadow-xs shadow-blue-700/25'
+              : 'text-slate-600 hover:bg-blue-50 hover:text-blue-800'
+          }`}
+        >
+          <HardDrive className="w-4 h-4" />
+          <span>CP Plus NVR</span>
+          <span
+            className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+              catalogActiveTab === 'NVR_CATALOG' && nvrInitialBrand === 'CP Plus' ? 'bg-blue-600 text-white' : 'bg-blue-100 text-blue-900'
+            }`}
+          >
+            3 Channels
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setNvrInitialBrand('Prama');
+            setCatalogActiveTab('NVR_CATALOG');
+          }}
+          id="tab-prama-nvr"
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            catalogActiveTab === 'NVR_CATALOG' && nvrInitialBrand === 'Prama'
+              ? 'bg-purple-700 text-white shadow-xs shadow-purple-700/25'
+              : 'text-slate-600 hover:bg-purple-50 hover:text-purple-800'
+          }`}
+        >
+          <HardDrive className="w-4 h-4" />
+          <span>Prama NVR</span>
+          <span
+            className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+              catalogActiveTab === 'NVR_CATALOG' && nvrInitialBrand === 'Prama' ? 'bg-purple-600 text-white' : 'bg-purple-100 text-purple-900'
+            }`}
+          >
+            3 Channels
+          </span>
+        </button>
       </div>
 
       {!effectiveQuery && catalogActiveTab === 'CCTV_FORM_FACTORS' ? (
@@ -787,6 +837,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         <HddCatalogManagement initialTab={hddInitialGroup} onBack={() => setCatalogActiveTab('ALL')} />
       ) : !effectiveQuery && catalogActiveTab === 'WIRE_CATALOG' ? (
         <WireCatalogManagement onBack={() => setCatalogActiveTab('ALL')} onOpenProductInModal={setEditingProduct} />
+      ) : !effectiveQuery && catalogActiveTab === 'NVR_CATALOG' ? (
+        <NvrCatalogManagement initialBrand={nvrInitialBrand} onBack={() => setCatalogActiveTab('ALL')} onOpenProductInModal={setEditingProduct} />
       ) : (
         <>
           {/* CP Plus Quick Filter Banner */}
@@ -894,6 +946,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
             if (grp === 'STORAGE') {
               setHddInitialGroup('REFURBISHED');
               setCatalogActiveTab('HDD_CATALOG');
+            } else if (grp === 'DVR_NVR') {
+              setNvrInitialBrand('CP Plus');
+              setCatalogActiveTab('NVR_CATALOG');
             }
           }}
           products={products}
