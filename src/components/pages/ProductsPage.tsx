@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAdminData } from '../../context/AdminDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { 
@@ -35,7 +35,8 @@ import {
   getInitialCostAndProfit, 
   CostProfitPricing 
 } from '../../utils/pricingUtils';
-import { matchProductSearch } from '../../utils/productSearchUtils';
+import { matchProductSearch, highlightMatch } from '../../utils/productSearchUtils';
+import { ensureDvrCatalogInFirestore, isDvrProduct } from '../../services/firestoreService';
 import {
   Plus,
   Search,
@@ -115,6 +116,17 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [selectedBrand, setSelectedBrand] = useState<string>('All');
   const [selectedStatus, setSelectedStatus] = useState<string>('All');
   const [localSearch, setLocalSearch] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
+
+  // 250ms debounce for silky smooth typing and instant reactivity
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(localSearch.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [localSearch]);
+
+  const effectiveQuery = (debouncedSearch || globalSearchQuery || '').toLowerCase().trim();
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
   const [sortBy, setSortBy] = useState<'newest' | 'name-asc' | 'price-asc' | 'price-desc'>('newest');
 
@@ -128,6 +140,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [viewingProduct, setViewingProduct] = useState<Product | null>(null);
   const [quickPriceProduct, setQuickPriceProduct] = useState<Product | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+
+  // Ensure DVR/NVR catalog is provisioned and present in catalog on mount
+  React.useEffect(() => {
+    ensureDvrCatalogInFirestore().catch(console.warn);
+  }, []);
 
   // Available camera / device brands list (Excludes HDD storage categories to prevent camera brand list pollution)
   const allBrands = useMemo(() => {
@@ -167,24 +184,53 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   // Filtered Products
   const filteredProducts = useMemo(() => {
-    const query = (localSearch || globalSearchQuery).toLowerCase().trim();
+    const query = effectiveQuery;
+
+    if (query) {
+      // Search takes absolute priority! Search ALL products across full live Firestore catalog without filter restrictions!
+      const matched = products.filter((p) => matchProductSearch(p, query));
+      return matched.sort((a, b) => {
+        // Direct name match sorted first, then newest
+        const aName = (a.name || a.productName || '').toLowerCase();
+        const bName = (b.name || b.productName || '').toLowerCase();
+        if (aName.startsWith(query) && !bName.startsWith(query)) return -1;
+        if (!aName.startsWith(query) && bName.startsWith(query)) return 1;
+        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+      });
+    }
 
     const list = products.filter((p) => {
-      const isCctv = p.category === 'CCTV' || p.categoryName === 'CCTV';
+      const isDvr = isDvrProduct(p);
+      const isCctv = p.category === 'CCTV' || p.categoryName === 'CCTV' || p.categoryId === 'cat-cctv' || isDvr;
 
       // Category matching
-      const matchCat = !query || selectedCategory === 'All' || p.category === selectedCategory || p.categoryName === selectedCategory;
+      const matchCat =
+        selectedCategory === 'All' ||
+        p.category === selectedCategory ||
+        p.categoryName === selectedCategory ||
+        (selectedCategory === 'CCTV' && isCctv);
 
       // CCTV Item Group matching
       let matchCctvGroup = true;
-      if (!query && (selectedCategory === 'CCTV' || selectedCCTVGroup !== 'ALL')) {
+      if (selectedCategory === 'CCTV' || selectedCCTVGroup !== 'ALL') {
         if (selectedCCTVGroup !== 'ALL') {
-          matchCctvGroup = isCctv && p.itemType === selectedCCTVGroup;
+          if (selectedCCTVGroup === 'DVR_NVR') {
+            matchCctvGroup = isDvr;
+          } else {
+            matchCctvGroup = isCctv && p.itemType === selectedCCTVGroup;
+          }
         }
       }
 
-      // Brand matching
-      const matchBrand = !query || selectedBrand === 'All' || p.brand === selectedBrand;
+      // Brand matching (case-insensitive, handling Proteq -> Prama)
+      const pBrand = ((p.brand === 'Proteq' || p.brandId === 'brand-proteq') ? 'Prama' : (p.brand || '')).trim().toLowerCase();
+      const sBrand = selectedBrand.trim().toLowerCase();
+      const matchBrand =
+        selectedBrand === 'All' ||
+        pBrand === sBrand ||
+        (sBrand === 'prama' && (pBrand === 'proteq' || p.id.includes('proteq'))) ||
+        (sBrand === 'cp plus' && (pBrand.includes('cp') || p.id.includes('cpplus'))) ||
+        (sBrand === 'hikvision' && (pBrand.includes('hik') || p.id.includes('hikvision')));
 
       // Status matching
       const isItemActive = p.active !== undefined ? p.active : (p.isActive !== undefined ? p.isActive : true);
@@ -193,10 +239,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         (selectedStatus === 'Active' && isItemActive) ||
         (selectedStatus === 'Inactive' && !isItemActive);
 
-      // Search Query via fast, accurate matcher
-      const matchQuery = matchProductSearch(p, query);
-
-      return matchCat && matchCctvGroup && matchBrand && matchStatus && matchQuery;
+      return matchCat && matchCctvGroup && matchBrand && matchStatus;
     });
 
     // Apply Catalog Production Readiness Filter
@@ -220,7 +263,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       // 'newest' default
       return new Date(b.createdAt || '').getTime() - new Date(a.createdAt || '').getTime();
     });
-  }, [products, selectedCategory, selectedCCTVGroup, selectedBrand, selectedStatus, localSearch, globalSearchQuery, sortBy, readinessFilter, filterItems]);
+  }, [products, selectedCategory, selectedCCTVGroup, selectedBrand, selectedStatus, effectiveQuery, sortBy, readinessFilter, filterItems]);
 
   // Overall catalog metrics
   const catalogStats = useMemo(() => {
@@ -687,11 +730,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         </button>
       </div>
 
-      {catalogActiveTab === 'CCTV_FORM_FACTORS' ? (
+      {!effectiveQuery && catalogActiveTab === 'CCTV_FORM_FACTORS' ? (
         <CctvFormFactorManagement initialTab={cctvSubTab} onBack={() => setCatalogActiveTab('ALL')} />
-      ) : catalogActiveTab === 'CP_PLUS_2_4_MP' ? (
+      ) : !effectiveQuery && catalogActiveTab === 'CP_PLUS_2_4_MP' ? (
         <CctvFormFactorManagement initialTab="HD" initialBrand="CP Plus" onBack={() => setCatalogActiveTab('ALL')} />
-      ) : catalogActiveTab === 'HDD_CATALOG' ? (
+      ) : !effectiveQuery && catalogActiveTab === 'HDD_CATALOG' ? (
         <HddCatalogManagement initialTab={hddInitialGroup} onBack={() => setCatalogActiveTab('ALL')} />
       ) : (
         <>
@@ -816,22 +859,16 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
               type="text"
               placeholder="Search by name, brand, model, SKU, 2MP, 4TB, wire..."
               value={localSearch}
-              onChange={(e) => {
-                const val = e.target.value;
-                setLocalSearch(val);
-                if (val.trim()) {
-                  if (catalogActiveTab !== 'ALL') setCatalogActiveTab('ALL');
-                  if (selectedCategory !== 'All') setSelectedCategory('All');
-                  if (selectedCCTVGroup !== 'ALL') setSelectedCCTVGroup('ALL');
-                  if (selectedBrand !== 'All') setSelectedBrand('All');
-                }
-              }}
+              onChange={(e) => setLocalSearch(e.target.value)}
               className="w-full pl-9 pr-9 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 placeholder:text-slate-400 font-medium transition-all"
             />
             {localSearch && (
               <button
                 type="button"
-                onClick={() => setLocalSearch('')}
+                onClick={() => {
+                  setLocalSearch('');
+                  setDebouncedSearch('');
+                }}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-full hover:bg-slate-200/80 transition-colors cursor-pointer"
                 title="Clear search"
               >
@@ -914,16 +951,19 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         {/* Live Search Indicator & Result Count */}
         <div className="flex items-center justify-between text-xs px-0.5 pt-1 border-t border-slate-100">
           <div>
-            {localSearch.trim() ? (
+            {(effectiveQuery || localSearch.trim()) ? (
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-medium text-slate-600">Search results:</span>
                 <span className="px-2 py-0.5 bg-blue-50 text-blue-700 font-bold rounded-lg border border-blue-200">
                   {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'} found
                 </span>
-                <span className="text-slate-500">for &ldquo;<strong className="text-slate-900">{localSearch.trim()}</strong>&rdquo;</span>
+                <span className="text-slate-500">for &ldquo;<strong className="text-slate-900">{localSearch.trim() || globalSearchQuery}</strong>&rdquo;</span>
                 <button
                   type="button"
-                  onClick={() => setLocalSearch('')}
+                  onClick={() => {
+                    setLocalSearch('');
+                    setDebouncedSearch('');
+                  }}
                   className="text-blue-600 hover:text-blue-800 font-bold text-xs underline cursor-pointer ml-1 inline-flex items-center gap-0.5"
                 >
                   <X className="w-3 h-3" />
@@ -1073,17 +1113,17 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                                 className="font-bold text-slate-900 truncate hover:text-blue-600 cursor-pointer text-xs"
                                 title="Click to edit product"
                               >
-                                {product.name || product.productName}
+                                {highlightMatch(product.name || product.productName, effectiveQuery)}
                               </div>
 
                               <div className="flex items-center gap-1.5 flex-wrap mt-1">
                                 <span className="font-mono text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">
-                                  {product.id}
+                                  {highlightMatch(product.id, effectiveQuery)}
                                 </span>
 
                                 {product.variant && (
                                   <span className="text-[10px] font-bold text-slate-700 bg-slate-100 border border-slate-200 px-1.5 py-0.2 rounded">
-                                    {product.variant}
+                                    {highlightMatch(product.variant, effectiveQuery)}
                                   </span>
                                 )}
 
@@ -1144,16 +1184,16 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                         {/* Brand / Category & Model / SKU */}
                         <td className="px-4 py-3.5 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-slate-900">{product.brand === 'Proteq' ? 'Prama' : (product.brand || 'Prama')}</span>
+                            <span className="font-bold text-slate-900">{highlightMatch(product.brand === 'Proteq' ? 'Prama' : (product.brand || 'Prama'), effectiveQuery)}</span>
                             <span className="text-[10px] text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded font-semibold border border-blue-200">
                               {product.category || 'CCTV'}
                             </span>
                           </div>
                           <div className="text-[11px] text-slate-600 font-mono mt-0.5">
-                            {product.model || '-'}
+                            {highlightMatch(product.model || '-', effectiveQuery)}
                           </div>
                           <div className="text-[10px] text-slate-400 font-mono">
-                            SKU: {product.sku || product.id}
+                            SKU: {highlightMatch(product.sku || product.id, effectiveQuery)}
                           </div>
                         </td>
 
@@ -1163,7 +1203,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                             className="text-xs text-slate-600 line-clamp-2 max-w-xs leading-relaxed font-mono"
                             title={product.specification || product.specifications || product.description}
                           >
-                            {product.specification || product.specifications || product.description || 'Standard specifications'}
+                            {highlightMatch(product.specification || product.specifications || product.description || 'Standard specifications', effectiveQuery)}
                           </p>
                         </td>
 

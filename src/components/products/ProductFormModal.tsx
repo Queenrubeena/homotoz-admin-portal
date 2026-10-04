@@ -24,9 +24,11 @@ import {
   calculateCostProfitPricing, 
   getInitialCostAndProfit 
 } from '../../utils/pricingUtils';
+import { isDvrProduct, extractDvrChannels } from '../../services/firestoreService';
 import { useAdminData } from '../../context/AdminDataContext';
 import { 
   Camera, 
+  Server,
   Upload, 
   RefreshCw, 
   X, 
@@ -93,6 +95,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const [name, setName] = useState<string>('');
   const [model, setModel] = useState<string>('');
   const [variant, setVariant] = useState<string>('');
+  const [channels, setChannels] = useState<string>('4CH');
   const [specification, setSpecification] = useState<string>('');
   const [description, setDescription] = useState<string>('');
   const [productCost, setProductCost] = useState<number>(950);
@@ -164,6 +167,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setName(editingProduct.productName || editingProduct.name || '');
       setModel(editingProduct.model || '');
       setVariant(editingProduct.variant || '');
+      setChannels((editingProduct as any).channels || extractDvrChannels(editingProduct) || '4CH');
       setSpecification(editingProduct.specifications || editingProduct.specification || '');
       setDescription(editingProduct.description || '');
 
@@ -206,6 +210,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setName('');
       setModel('');
       setVariant('');
+      setChannels('4CH');
       setSpecification('');
       setDescription('');
       setProductCost(950);
@@ -421,6 +426,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           brandId: brandId || (brand ? `brand-${brand.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : ''),
           model: model.trim() || `PRO-${category.substring(0, 3).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`,
           variant: variant.trim(),
+          channels: (itemType === 'DVR_NVR' || isDvrProduct({ itemType, category, name, model, variant })) ? channels : ((editingProduct as any)?.channels || undefined),
           specification: specification.trim(),
           specifications: specification.trim(),
           description: description.trim(),
@@ -732,6 +738,69 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       <option value="PTZ">PTZ Speed Dome</option>
                       <option value="Cube">Cube / Wireless</option>
                     </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* DVR / NVR SPECIFIC ATTRIBUTES */}
+            {itemType === 'DVR_NVR' && (
+              <div className="p-3.5 bg-indigo-50/70 rounded-xl border border-indigo-200/80 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
+                    <Server className="w-3.5 h-3.5 text-indigo-600" />
+                    DVR / NVR Recorder Channels & Configuration
+                  </span>
+                  <span className="text-[10px] font-bold text-indigo-800 bg-indigo-100 px-2 py-0.5 rounded">
+                    Android Configurator & Quotations
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {/* Channels Selector */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Channels <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      value={channels}
+                      onChange={(e) => setChannels(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-indigo-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white font-bold text-slate-900"
+                    >
+                      <option value="4CH">4 Channel (4CH)</option>
+                      <option value="8CH">8 Channel (8CH)</option>
+                      <option value="16CH">16 Channel (16CH)</option>
+                      <option value="32CH">32 Channel (32CH)</option>
+                    </select>
+                  </div>
+
+                  {/* Recorder Classification */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Recorder Type</label>
+                    <select
+                      value={variant.includes('NVR') ? 'NVR' : variant.includes('XVR') ? 'XVR' : variant.includes('UVR') ? 'UVR' : 'DVR'}
+                      onChange={(e) => {
+                        const newType = e.target.value;
+                        if (!variant || variant === 'DVR' || variant === 'NVR' || variant === 'UVR' || variant === 'XVR') {
+                          setVariant(`${channels} ${newType}`);
+                        }
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white font-medium text-slate-900"
+                    >
+                      <option value="DVR">HD DVR (Digital Video Recorder)</option>
+                      <option value="NVR">NVR (Network Video Recorder)</option>
+                      <option value="UVR">UVR (Universal Video Recorder)</option>
+                      <option value="XVR">XVR (Hybrid 5-in-1 Recorder)</option>
+                    </select>
+                  </div>
+
+                  {/* Channel Quick Summary */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Live Android Matching</label>
+                    <div className="px-2.5 py-1.5 text-xs bg-white border border-indigo-200 rounded-lg font-mono text-indigo-900 flex items-center justify-between">
+                      <span>Matches:</span>
+                      <strong className="text-indigo-700 font-bold">{channels} Cameras</strong>
+                    </div>
                   </div>
                 </div>
               </div>

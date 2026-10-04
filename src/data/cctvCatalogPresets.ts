@@ -32,6 +32,20 @@ export interface ProteqCatalogItemTemplate extends ProteqCatalogItemDefinition {
 export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] = [
   // 1. DVRs (Hardware)
   {
+    productId: 'cpplus-hd-dvr-4ch',
+    name: 'CP Plus 4CH DVR',
+    itemType: 'DVR_NVR',
+    category: 'CCTV',
+    brand: 'CP Plus',
+    model: 'CP-UVR-0401E1-CS',
+    variant: '4 Channel HD DVR',
+    specifications: '4-Channel Video Recording, 1080p Lite / 720p Support, H.265+ Video Compression, 1 SATA Port up to 6TB, HDMI & VGA Simultaneous Output, Mobile App Live View',
+    description: 'CP Plus 4 Channel Full HD Digital Video Recorder (CP-UVR-0401E1-CS) with H.265+ compression, 1080p real-time recording, HDMI & VGA output, and mobile app surveillance.',
+    basePrice: 2700,
+    unitType: 'Per Unit',
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80'
+  },
+  {
     productId: 'proteq-hd-dvr-4ch',
     name: 'Prama DVR 4 Channel',
     itemType: 'DVR_NVR',
@@ -1480,7 +1494,7 @@ export const RAW_WIFI_CAMERA_CATALOG: CCTVFormFactorVariantDefinition[] = [
     model: 'CP-E28Q',
     sku: 'CP-E28Q',
     variant: 'Pan-Tilt Indoor',
-    specifications: '2 Megapixel 1080p, 360° Panoramic View, Two-Way Audio, Motion Detection Alerts, Alexa & Google Assistant Compatible, SD Slot up to 128GB, Model CP-E28Q / CP-E25A',
+    specifications: '2 Megapixel 1080p, 360° Panoramic View, Two-Way Audio, Motion Detection Alerts, Alexa & Google Assistant Compatible, SD Slot up to 128GB, Model CP-E28Q',
     description: 'CP Plus EzyKam 2 MP Smart Security Camera (CP-E28Q) featuring 360-degree rotation and clear two-way intercom audio.',
     basePrice: 1699,
     unitType: 'Per Piece',
@@ -1489,7 +1503,7 @@ export const RAW_WIFI_CAMERA_CATALOG: CCTVFormFactorVariantDefinition[] = [
   },
   {
     productId: 'cpplus-wifi-camera-3mp-pt',
-    name: 'CP Plus EzyKam 3 MP 360° Pan-Tilt Camera + Two-Way Audio',
+    name: 'CP Plus EzyKam+ 3 MP 360° Pan-Tilt Camera (CP-P34Q)',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'WiFi Camera',
@@ -1498,18 +1512,19 @@ export const RAW_WIFI_CAMERA_CATALOG: CCTVFormFactorVariantDefinition[] = [
     cameraStyle: 'Pan-Tilt',
     brand: 'CP Plus',
     brandId: 'brand-cp-plus',
-    model: 'CP-E35A',
+    model: 'CP-P34Q',
+    sku: 'CP-P34Q',
     variant: '360° Audio Pan-Tilt',
-    specifications: '3 Megapixel 2K Ultra Clear Video, Smart AI Auto Human Tracking, Superior Night Vision, Privacy Shutter Mode, SD Card up to 256GB',
-    description: 'CP Plus EzyKam 3 MP High Resolution Pan-Tilt Camera with smart human motion tracking and instant push alerts.',
+    specifications: '3 Megapixel 2K Ultra Clear Video, Smart AI Auto Human Tracking, Superior Night Vision, Privacy Shutter Mode, SD Card up to 256GB, Model CP-P34Q',
+    description: 'CP Plus EzyKam+ 3 MP High Resolution Pan-Tilt Camera (CP-P34Q) with smart human motion tracking and instant push alerts.',
     basePrice: 1999,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1585771724684-38269d6639fd?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['cpplus-wifi-camera-3mp-pt']
+    legacyAliasIds: ['cpplus-wifi-camera-3mp-pt', 'CP-P34Q', 'p34q']
   },
   {
     productId: 'cpplus-wifi-camera-4mp-outdoor',
-    name: 'CP Plus EzyKam 4 MP Outdoor Wireless Bullet with Siren',
+    name: 'CP Plus EzyKam+ 4 MP Outdoor Wireless Camera with Siren (CP-243Q)',
     itemType: 'CAMERA',
     category: 'CCTV',
     cameraType: 'WiFi Camera',
@@ -1518,14 +1533,15 @@ export const RAW_WIFI_CAMERA_CATALOG: CCTVFormFactorVariantDefinition[] = [
     cameraStyle: 'Bullet',
     brand: 'CP Plus',
     brandId: 'brand-cp-plus',
-    model: 'CP-V32G',
+    model: 'CP-243Q',
+    sku: 'CP-243Q',
     variant: 'Outdoor Weatherproof with Siren',
-    specifications: '4 Megapixel Quad HD, Full Color Night Vision, High-Decibel Siren Alert, IP66 Weatherproof, Two-Way Audio, Long Range WiFi',
-    description: 'CP Plus EzyKam 4 MP Heavy-Duty Outdoor Wireless Camera engineered for gates, parking lots, and compound security.',
+    specifications: '4 Megapixel Quad HD, Full Color Night Vision, High-Decibel Siren Alert, IP66 Weatherproof, Two-Way Audio, Long Range WiFi, Model CP-243Q',
+    description: 'CP Plus EzyKam+ 4 MP Heavy-Duty Outdoor Wireless Camera (CP-243Q) engineered for gates, parking lots, and compound security.',
     basePrice: 2699,
     unitType: 'Per Piece',
     imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
-    legacyAliasIds: ['cpplus-wifi-camera-4mp-outdoor']
+    legacyAliasIds: ['cpplus-wifi-camera-4mp-outdoor', 'CP-243Q', '243q']
   },
 
   // 3. Hikvision WiFi Cameras (EZVIZ)

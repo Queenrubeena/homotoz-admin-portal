@@ -1,5 +1,6 @@
 import React from 'react';
 import { CCTVItemGroup, CCTV_ITEM_GROUPS, Product } from '../../types';
+import { isDvrProduct } from '../../services/firestoreService';
 import { 
   Camera, 
   HardDrive, 
@@ -38,7 +39,13 @@ export const CCTVItemGroupFilter: React.FC<CCTVItemGroupFilterProps> = ({
   products
 }) => {
   // Count CCTV products in each group
-  const cctvProducts = products.filter(p => p.category === 'CCTV' || p.categoryName === 'CCTV');
+  const cctvProducts = products.filter(
+    (p) =>
+      p.category === 'CCTV' ||
+      p.categoryName === 'CCTV' ||
+      p.categoryId === 'cat-cctv' ||
+      isDvrProduct(p)
+  );
 
   return (
     <div className="bg-slate-50/90 p-2 rounded-2xl border border-slate-200/90 shadow-xs">
@@ -77,7 +84,9 @@ export const CCTVItemGroupFilter: React.FC<CCTVItemGroupFilterProps> = ({
         {/* Individual Item Groups */}
         {CCTV_ITEM_GROUPS.map((grp) => {
           const IconComp = ICON_MAP[grp.iconName] || Box;
-          const count = cctvProducts.filter(p => p.itemType === grp.key).length;
+          const count = cctvProducts.filter(p =>
+            grp.key === 'DVR_NVR' ? isDvrProduct(p) : p.itemType === grp.key
+          ).length;
           const isSelected = selectedGroup === grp.key;
 
           return (

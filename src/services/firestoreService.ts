@@ -74,6 +74,7 @@ import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../data/homeSe
 import { sanitizeFirestoreTimestamps, parseAnyDate } from '../utils/dateUtils';
 import { sanitizeForFirestore } from './adminManagementService';
 import { calculateCostProfitPricing, getInitialCostAndProfit, CostProfitPricing } from '../utils/pricingUtils';
+export { calculateCostProfitPricing, getInitialCostAndProfit, type CostProfitPricing };
 import { 
   filterOutDeletedOrders, 
   isOrderDeleted, 
@@ -183,9 +184,12 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
 
   // Deduce or preserve itemType
   let rawItemType = (p.itemType || '').trim().toUpperCase();
-  if (!rawItemType && categoryStr === 'CCTV') {
+  if (rawItemType === 'DVR' || rawItemType === 'NVR' || rawItemType === 'RECORDER') {
+    rawItemType = 'DVR_NVR';
+  }
+  if (!rawItemType && (categoryStr === 'CCTV' || isDvrProduct(p))) {
     const textToCheck = `${p.productName || ''} ${p.name || ''} ${p.model || ''} ${canonicalProductType} ${canonicalSubCategory} ${p.variant || ''}`.toUpperCase();
-    if (textToCheck.includes('DVR') || textToCheck.includes('NVR')) rawItemType = 'DVR_NVR';
+    if (textToCheck.includes('DVR') || textToCheck.includes('NVR') || textToCheck.includes('RECORDER')) rawItemType = 'DVR_NVR';
     else if (textToCheck.includes('HARD DISK') || textToCheck.includes('HDD') || textToCheck.includes('STORAGE') || textToCheck.includes('SURVEILLANCE HARD')) rawItemType = 'STORAGE';
     else if (textToCheck.includes('SMPS') || textToCheck.includes('POWER SUPPLY') || textToCheck.includes('ADAPTER')) rawItemType = 'POWER_SUPPLY';
     else if (textToCheck.includes('WIRE') || textToCheck.includes('CABLE') || textToCheck.includes('CAT6') || textToCheck.includes('3+1')) rawItemType = 'CABLE';
@@ -194,6 +198,9 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
     else if (textToCheck.includes('RACK') || textToCheck.includes('2U') || textToCheck.includes('4U') || textToCheck.includes('6U')) rawItemType = 'RACK';
     else if (textToCheck.includes('INSTALLATION') || textToCheck.includes('LABOR') || textToCheck.includes('FITTING')) rawItemType = 'INSTALLATION';
     else rawItemType = 'CAMERA';
+  }
+  if (isDvrProduct(p)) {
+    rawItemType = 'DVR_NVR';
   }
 
   if (categoryStr === 'CCTV') {
@@ -219,6 +226,44 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
     else unitType = 'Per Piece';
   }
 
+  const isCpPlusWiFiCamera =
+    (String(p.brand || '').toLowerCase().includes('cp') || id.includes('cpplus')) &&
+    (String(p.cameraType || p.productType || p.subCategory || categoryStr || '').toLowerCase().includes('wifi') ||
+     id.includes('wifi') ||
+     String(p.name || p.productName || '').toLowerCase().includes('wifi') ||
+     String(p.name || p.productName || '').toLowerCase().includes('ezykam'));
+
+  let formattedModel = p.model || id;
+  let formattedSku = p.sku || p.model || id;
+  let formattedResolution = p.resolution || '';
+
+  if (isCpPlusWiFiCamera) {
+    if (id === 'cpplus-wifi-camera-2mp-pt' || formattedResolution.includes('2') || formattedModel.includes('E28') || formattedModel.includes('E25')) {
+      formattedResolution = '2 MP';
+      formattedModel = 'CP-E28Q';
+      formattedSku = 'CP-E28Q';
+    } else if (id === 'cpplus-wifi-camera-3mp-pt' || formattedResolution.includes('3') || formattedModel.includes('P34') || formattedModel.includes('E35')) {
+      formattedResolution = '3 MP';
+      formattedModel = 'CP-P34Q';
+      formattedSku = 'CP-P34Q';
+    } else if (id === 'cpplus-wifi-camera-4mp-outdoor' || formattedResolution.includes('4') || formattedModel.includes('243') || formattedModel.includes('V32')) {
+      formattedResolution = '4 MP';
+      formattedModel = 'CP-243Q';
+      formattedSku = 'CP-243Q';
+    }
+  }
+
+  let formattedName = p.productName || p.name || 'Smart Device';
+  if (isCpPlusWiFiCamera) {
+    if (formattedResolution === '3 MP') {
+      formattedName = formattedName.replace(/E28Q/gi, 'P34Q').replace(/E35A/gi, 'P34Q');
+    } else if (formattedResolution === '4 MP') {
+      formattedName = formattedName.replace(/E28Q/gi, '243Q').replace(/V32G/gi, '243Q');
+    } else if (formattedResolution === '2 MP') {
+      formattedName = formattedName.replace(/E25A/gi, 'E28Q');
+    }
+  }
+
   return {
     id: id,
     productId: id,
@@ -229,14 +274,14 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
     productType: canonicalProductType,
     subCategory: canonicalSubCategory,
     cameraType: canonicalProductType,
-    resolution: p.resolution || '',
+    resolution: formattedResolution,
     indoorOutdoor: p.indoorOutdoor || '',
     cameraStyle: p.cameraStyle || '',
     brandId: p.brandId || '',
     brand: p.brand || '',
-    name: p.productName || p.name || 'Smart Device',
-    productName: p.productName || p.name || 'Smart Device',
-    model: p.model || id,
+    name: formattedName,
+    productName: formattedName,
+    model: formattedModel,
     variant: p.variant || '',
     description: p.description || '',
     specification: p.specifications || p.specification || '',
@@ -257,6 +302,7 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
     imageUpdatedAt: p.imageUpdatedAt || (p.imageUrl ? (p.updatedAt || now) : ''),
     capacity: p.capacity || '',
     hddType: p.hddType || '',
+    channels: (p as any).channels || (isDvrProduct(p) ? extractDvrChannels(p) : '') || '',
     hasMissingImage: !p.imageUrl || p.imageUrl.trim() === '' || p.imageUrl.includes('placeholder') || p.imageUrl.includes('missing'),
     active: p.active !== undefined ? p.active : (p.isActive !== undefined ? p.isActive : true),
     isActive: p.active !== undefined ? p.active : (p.isActive !== undefined ? p.isActive : true),
@@ -266,7 +312,7 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
     minStockLevel: Number(p.minStockLevel ?? 5),
     purchasePrice: p.purchasePrice !== undefined ? Number(p.purchasePrice) : pricing.productCost,
     sellingPrice: pricing.finalCustomerPrice,
-    sku: p.sku || p.model || id,
+    sku: formattedSku || p.sku || p.model || id,
     serialNumbers: Array.isArray(p.serialNumbers) ? p.serialNumbers : [],
     stockStatus: p.stockStatus || (
       (p.stock ?? p.currentStock ?? 15) <= 0 ? 'Out of Stock' :
@@ -308,9 +354,17 @@ export const normalizeProductFromFirestore = (docData: any, docId: string): Prod
 
   // Deduce itemType if missing
   let itemType = docData.itemType ? String(docData.itemType).trim().toUpperCase() : '';
-  if (!itemType && category === 'CCTV') {
+  if (itemType === 'DVR' || itemType === 'NVR' || itemType === 'RECORDER') {
+    itemType = 'DVR_NVR';
+  }
+  const isDvr = isDvrProduct(docData) || itemType === 'DVR_NVR';
+  if (isDvr) {
+    itemType = 'DVR_NVR';
+    if (!productType) productType = 'DVR';
+    if (!subCategory) subCategory = 'DVR';
+  } else if (!itemType && category === 'CCTV') {
     const textToCheck = `${docData.productName || ''} ${docData.name || ''} ${docData.model || ''} ${productType} ${subCategory} ${docData.variant || ''}`.toUpperCase();
-    if (textToCheck.includes('DVR') || textToCheck.includes('NVR')) itemType = 'DVR_NVR';
+    if (textToCheck.includes('DVR') || textToCheck.includes('NVR') || textToCheck.includes('RECORDER')) itemType = 'DVR_NVR';
     else if (textToCheck.includes('HARD DISK') || textToCheck.includes('HDD') || textToCheck.includes('STORAGE') || textToCheck.includes('SURVEILLANCE HARD')) itemType = 'STORAGE';
     else if (textToCheck.includes('SMPS') || textToCheck.includes('POWER SUPPLY') || textToCheck.includes('ADAPTER')) itemType = 'POWER_SUPPLY';
     else if (textToCheck.includes('WIRE') || textToCheck.includes('CABLE') || textToCheck.includes('CAT6') || textToCheck.includes('3+1')) itemType = 'CABLE';
@@ -330,12 +384,64 @@ export const normalizeProductFromFirestore = (docData: any, docId: string): Prod
     else unitType = 'Per Piece';
   }
 
+  let normalizedBrand = docData.brand || docData.brandName || '';
+  if (isDvr && (!normalizedBrand || normalizedBrand.toLowerCase() === 'proteq')) {
+    normalizedBrand = extractDvrBrand(docData);
+  }
+
+  const normalizedCategory = isDvr ? 'CCTV' : category;
+  const normalizedChannels = docData.channels || (isDvr ? extractDvrChannels(docData) : '') || '';
+  const categoryId = docData.categoryId || (isDvr || normalizedCategory === 'CCTV' ? 'cat-cctv' : `cat-${String(normalizedCategory).toLowerCase().replace(/\s+/g, '')}`);
+
+  // CP Plus WiFi Cameras Canonical Model & Resolution Normalization:
+  // 2 MP = E28Q (CP-E28Q)
+  // 3 MP = P34Q (CP-P34Q)
+  // 4 MP = 243Q (CP-243Q)
+  const isCpPlus = normalizedBrand.toLowerCase().includes('cp') || id.includes('cpplus');
+  const isCpPlusWiFiCamera =
+    isCpPlus &&
+    (String(productType || subCategory || docData.cameraType || docData.category || '').toLowerCase().includes('wifi') ||
+     id.includes('wifi') ||
+     String(docData.name || docData.productName || '').toLowerCase().includes('wifi') ||
+     String(docData.name || docData.productName || '').toLowerCase().includes('ezykam'));
+
+  let normalizedModel = docData.model || id;
+  let normalizedSku = docData.sku || docData.model || id;
+  let normalizedResolution = docData.resolution || '';
+
+  if (isCpPlusWiFiCamera) {
+    if (id === 'cpplus-wifi-camera-2mp-pt' || normalizedResolution.includes('2') || normalizedModel.includes('E28') || normalizedModel.includes('E25')) {
+      normalizedResolution = '2 MP';
+      normalizedModel = 'CP-E28Q';
+      normalizedSku = 'CP-E28Q';
+    } else if (id === 'cpplus-wifi-camera-3mp-pt' || normalizedResolution.includes('3') || normalizedModel.includes('P34') || normalizedModel.includes('E35')) {
+      normalizedResolution = '3 MP';
+      normalizedModel = 'CP-P34Q';
+      normalizedSku = 'CP-P34Q';
+    } else if (id === 'cpplus-wifi-camera-4mp-outdoor' || normalizedResolution.includes('4') || normalizedModel.includes('243') || normalizedModel.includes('V32')) {
+      normalizedResolution = '4 MP';
+      normalizedModel = 'CP-243Q';
+      normalizedSku = 'CP-243Q';
+    }
+  }
+
+  let normalizedName = docData.productName || docData.name || 'Smart Device';
+  if (isCpPlusWiFiCamera) {
+    if (normalizedResolution === '3 MP') {
+      normalizedName = normalizedName.replace(/E28Q/gi, 'P34Q').replace(/E35A/gi, 'P34Q');
+    } else if (normalizedResolution === '4 MP') {
+      normalizedName = normalizedName.replace(/E28Q/gi, '243Q').replace(/V32G/gi, '243Q');
+    } else if (normalizedResolution === '2 MP') {
+      normalizedName = normalizedName.replace(/E25A/gi, 'E28Q');
+    }
+  }
+
   const rawStock = docData.stock !== undefined ? Number(docData.stock) : (docData.currentStock !== undefined ? Number(docData.currentStock) : 15);
   const stock = isNaN(rawStock) ? 0 : rawStock;
   const minStockLevel = Number(docData.minStockLevel ?? 5);
   const purchasePrice = docData.purchasePrice !== undefined ? Number(docData.purchasePrice) : Math.round(basePrice * 0.7);
   const sellingPrice = docData.sellingPrice !== undefined ? Number(docData.sellingPrice) : finalPrice;
-  const sku = docData.sku || docData.model || id;
+  const sku = normalizedSku;
 
   let stockStatus: 'In Stock' | 'Low Stock' | 'Out of Stock' = docData.stockStatus;
   if (!stockStatus) {
@@ -348,20 +454,20 @@ export const normalizeProductFromFirestore = (docData: any, docId: string): Prod
     id: id,
     productId: id,
     itemType: itemType || 'CAMERA',
-    category: category,
-    categoryName: category,
-    categoryId: docData.categoryId || `cat-${String(category).toLowerCase().replace(/\s+/g, '')}`,
+    category: normalizedCategory,
+    categoryName: normalizedCategory,
+    categoryId: categoryId,
     productType: productType || '',
     subCategory: subCategory || '',
     cameraType: productType || subCategory || '',
-    resolution: docData.resolution || '',
+    resolution: normalizedResolution,
     indoorOutdoor: docData.indoorOutdoor || '',
     cameraStyle: docData.cameraStyle || '',
     brandId: docData.brandId || '',
-    brand: docData.brand || docData.brandName || '',
-    name: docData.productName || docData.name || 'Smart Device',
-    productName: docData.productName || docData.name || 'Smart Device',
-    model: docData.model || id,
+    brand: normalizedBrand,
+    name: normalizedName,
+    productName: normalizedName,
+    model: normalizedModel,
     variant: docData.variant || '',
     specification: docData.specifications || docData.specification || '',
     specifications: docData.specifications || docData.specification || '',
@@ -379,6 +485,7 @@ export const normalizeProductFromFirestore = (docData: any, docId: string): Prod
     imageUpdatedAt: docData.imageUpdatedAt || '',
     capacity: docData.capacity || '',
     hddType: docData.hddType || '',
+    channels: normalizedChannels,
     hasMissingImage: !docData.imageUrl || String(docData.imageUrl).trim() === '' || String(docData.imageUrl).includes('placeholder'),
     description: docData.description || '',
     active: active,
@@ -1302,6 +1409,372 @@ export function subscribeToBrands(
   );
 }
 
+export const CANONICAL_DVR_CATALOG: Product[] = [
+  // CP Plus DVRs
+  {
+    id: 'cpplus-hd-dvr-4ch',
+    productId: 'cpplus-hd-dvr-4ch',
+    name: 'CP Plus 4CH DVR',
+    productName: 'CP Plus 4CH DVR',
+    brand: 'CP Plus',
+    brandId: 'brand-cp-plus',
+    category: 'CCTV',
+    categoryName: 'CCTV',
+    categoryId: 'cat-cctv',
+    itemType: 'DVR_NVR',
+    productType: 'DVR',
+    subCategory: 'DVR',
+    cameraType: '',
+    channels: '4CH',
+    model: 'CP-UVR-0401E1-CS',
+    sku: 'CP-UVR-0401E1-CS',
+    variant: '4 Channel HD DVR',
+    unitType: 'Per Unit',
+    productCost: 2100,
+    profitAmount: 600,
+    gstRate: 18,
+    gstPercent: 18,
+    gstAmount: 108,
+    basePrice: 2700,
+    price: 2808,
+    finalPrice: 2808,
+    finalCustomerPrice: 2808,
+    active: true,
+    isActive: true,
+    stock: 20,
+    currentStock: 20,
+    minStockLevel: 5,
+    stockStatus: 'In Stock',
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
+    description: 'CP Plus 4 Channel Full HD Digital Video Recorder (CP-UVR-0401E1-CS) with H.265+ compression, 1080p real-time recording, HDMI & VGA output, and mobile app surveillance.',
+    specifications: '4-Channel Video Recording, 1080p Lite / 720p Support, H.265+ Video Compression, 1 SATA Port up to 6TB, HDMI & VGA Simultaneous Output, Mobile App Live View',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
+    id: 'cpplus-hd-dvr-8ch',
+    productId: 'cpplus-hd-dvr-8ch',
+    name: 'CP Plus 8CH DVR',
+    productName: 'CP Plus 8CH DVR',
+    brand: 'CP Plus',
+    brandId: 'brand-cp-plus',
+    category: 'CCTV',
+    categoryName: 'CCTV',
+    categoryId: 'cat-cctv',
+    itemType: 'DVR_NVR',
+    productType: 'DVR',
+    subCategory: 'DVR',
+    channels: '8CH',
+    model: 'CP-UVR-0801E1-CS',
+    sku: 'CP-UVR-0801E1-CS',
+    variant: '8 Channel HD DVR',
+    unitType: 'Per Unit',
+    productCost: 2900,
+    profitAmount: 800,
+    gstRate: 18,
+    gstPercent: 18,
+    gstAmount: 144,
+    basePrice: 3700,
+    price: 3844,
+    finalPrice: 3844,
+    finalCustomerPrice: 3844,
+    active: true,
+    isActive: true,
+    stock: 20,
+    currentStock: 20,
+    minStockLevel: 5,
+    stockStatus: 'In Stock',
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
+    description: 'CP Plus 8 Channel Full HD Digital Video Recorder (CP-UVR-0801E1-CS) with H.265+ compression, 1080p real-time recording, HDMI & VGA output, and mobile app surveillance.',
+    specifications: '8-Channel Video Recording, 1080p Lite / 720p Support, H.265+ Video Compression, 1 SATA Port up to 6TB, HDMI & VGA Simultaneous Output, Mobile App Live View',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
+    id: 'cpplus-hd-dvr-16ch',
+    productId: 'cpplus-hd-dvr-16ch',
+    name: 'CP Plus 16CH DVR',
+    productName: 'CP Plus 16CH DVR',
+    brand: 'CP Plus',
+    brandId: 'brand-cp-plus',
+    category: 'CCTV',
+    categoryName: 'CCTV',
+    categoryId: 'cat-cctv',
+    itemType: 'DVR_NVR',
+    productType: 'DVR',
+    subCategory: 'DVR',
+    channels: '16CH',
+    model: 'CP-UVR-1601E1-CS',
+    sku: 'CP-UVR-1601E1-CS',
+    variant: '16 Channel HD DVR',
+    unitType: 'Per Unit',
+    productCost: 5200,
+    profitAmount: 1400,
+    gstRate: 18,
+    gstPercent: 18,
+    gstAmount: 252,
+    basePrice: 6600,
+    price: 6852,
+    finalPrice: 6852,
+    finalCustomerPrice: 6852,
+    active: true,
+    isActive: true,
+    stock: 15,
+    currentStock: 15,
+    minStockLevel: 5,
+    stockStatus: 'In Stock',
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
+    description: 'CP Plus 16 Channel Full HD Digital Video Recorder (CP-UVR-1601E1-CS) with H.265+ compression, 1080p real-time recording, HDMI & VGA output, and mobile app surveillance.',
+    specifications: '16-Channel Video Recording, 1080p Lite / 720p Support, H.265+ Video Compression, 2 SATA Ports up to 16TB, HDMI & VGA Simultaneous Output, Mobile App Live View',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  },
+  // Hikvision DVRs
+  {
+    id: 'hikvision-hd-dvr-4ch',
+    productId: 'hikvision-hd-dvr-4ch',
+    name: 'Hikvision 4CH DVR',
+    productName: 'Hikvision 4CH DVR',
+    brand: 'Hikvision',
+    brandId: 'brand-hikvision',
+    category: 'CCTV',
+    categoryName: 'CCTV',
+    categoryId: 'cat-cctv',
+    itemType: 'DVR_NVR',
+    productType: 'DVR',
+    subCategory: 'DVR',
+    cameraType: '',
+    channels: '4CH',
+    model: 'DS-7204HGHI-M1',
+    sku: 'DS-7204HGHI-M1',
+    variant: '4 Channel HD DVR',
+    unitType: 'Per Unit',
+    productCost: 2300,
+    profitAmount: 650,
+    gstRate: 18,
+    gstPercent: 18,
+    gstAmount: 117,
+    basePrice: 2950,
+    price: 3067,
+    finalPrice: 3067,
+    finalCustomerPrice: 3067,
+    active: true,
+    isActive: true,
+    stock: 20,
+    currentStock: 20,
+    minStockLevel: 5,
+    stockStatus: 'In Stock',
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
+    description: 'Hikvision Turbo HD 4-Channel DVR (DS-7204HGHI-M1) with H.265 Pro+ compression, motion detection 2.0, HDMI/VGA output, and Hik-Connect mobile app live view.',
+    specifications: '4-Channel Video Recording, 1080p Lite @ 15fps, H.265 Pro+ Compression, 1 SATA Interface up to 4TB, HDMI & VGA Output, Hik-Connect Cloud P2P',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
+    id: 'hikvision-hd-dvr-8ch',
+    productId: 'hikvision-hd-dvr-8ch',
+    name: 'Hikvision 8CH DVR',
+    productName: 'Hikvision 8CH DVR',
+    brand: 'Hikvision',
+    brandId: 'brand-hikvision',
+    category: 'CCTV',
+    categoryName: 'CCTV',
+    categoryId: 'cat-cctv',
+    itemType: 'DVR_NVR',
+    productType: 'DVR',
+    subCategory: 'DVR',
+    cameraType: '',
+    channels: '8CH',
+    model: 'DS-7208HGHI-M1',
+    sku: 'DS-7208HGHI-M1',
+    variant: '8 Channel HD DVR',
+    unitType: 'Per Unit',
+    productCost: 3200,
+    profitAmount: 900,
+    gstRate: 18,
+    gstPercent: 18,
+    gstAmount: 162,
+    basePrice: 4100,
+    price: 4262,
+    finalPrice: 4262,
+    finalCustomerPrice: 4262,
+    active: true,
+    isActive: true,
+    stock: 20,
+    currentStock: 20,
+    minStockLevel: 5,
+    stockStatus: 'In Stock',
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
+    description: 'Hikvision Turbo HD 8-Channel DVR (DS-7208HGHI-M1) with H.265 Pro+ compression, smart search, audio over coaxial cable, and Hik-Connect remote monitoring.',
+    specifications: '8-Channel Video Recording, 1080p Lite Support, H.265 Pro+ Compression, 1 SATA Interface up to 4TB, HDMI/VGA Simultaneous Output, Audio via Coax',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
+    id: 'hikvision-hd-dvr-16ch',
+    productId: 'hikvision-hd-dvr-16ch',
+    name: 'Hikvision 16CH DVR',
+    productName: 'Hikvision 16CH DVR',
+    brand: 'Hikvision',
+    brandId: 'brand-hikvision',
+    category: 'CCTV',
+    categoryName: 'CCTV',
+    categoryId: 'cat-cctv',
+    itemType: 'DVR_NVR',
+    productType: 'DVR',
+    subCategory: 'DVR',
+    cameraType: '',
+    channels: '16CH',
+    model: 'DS-7216HGHI-M1',
+    sku: 'DS-7216HGHI-M1',
+    variant: '16 Channel HD DVR',
+    unitType: 'Per Unit',
+    productCost: 5800,
+    profitAmount: 1500,
+    gstRate: 18,
+    gstPercent: 18,
+    gstAmount: 270,
+    basePrice: 7300,
+    price: 7570,
+    finalPrice: 7570,
+    finalCustomerPrice: 7570,
+    active: true,
+    isActive: true,
+    stock: 15,
+    currentStock: 15,
+    minStockLevel: 5,
+    stockStatus: 'In Stock',
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
+    description: 'Hikvision Turbo HD 16-Channel DVR (DS-7216HGHI-M1) with high-efficiency H.265 Pro+ encoding, 16-ch synchronous playback, and multi-user remote access.',
+    specifications: '16-Channel Video Recording, 1080p Lite @ 15fps, H.265 Pro+ Compression, 1 SATA Interface up to 10TB, Full HD HDMI & VGA Output, Hik-Connect App Sync',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  },
+  // Cat6 Network Cable
+  {
+    id: 'proteq-hd-cable-cat6',
+    productId: 'proteq-hd-cable-cat6',
+    name: 'Cat6 Pure Copper Network Cable',
+    productName: 'Cat6 Pure Copper Network Cable',
+    brand: 'Prama',
+    brandId: 'brand-prama',
+    category: 'CCTV',
+    categoryName: 'CCTV',
+    categoryId: 'cat-cctv',
+    itemType: 'CABLE',
+    productType: 'CABLE',
+    subCategory: 'CABLE',
+    cameraType: '',
+    channels: '',
+    model: 'PRA-CBL-CAT6-CU',
+    sku: 'PRA-CBL-CAT6-CU',
+    variant: 'Cat6 4-Pair Pure Copper Cable',
+    unitType: 'Per Meter',
+    productCost: 20,
+    profitAmount: 6,
+    gstRate: 18,
+    gstPercent: 18,
+    gstAmount: 1,
+    basePrice: 26,
+    price: 27,
+    finalPrice: 27,
+    finalCustomerPrice: 27,
+    active: true,
+    isActive: true,
+    stock: 500,
+    currentStock: 500,
+    minStockLevel: 50,
+    stockStatus: 'In Stock',
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
+    description: 'Prama High Performance Cat6 Pure Copper UTP Network Cable for IP Cameras and NVR Gigabit connectivity.',
+    specifications: '4-Pair 23 AWG Solid Bare Copper Conductors, Gigabit Data & PoE Transmission, HDPE Insulation, Weatherproof PVC Jacket, Category 6 (Cat6)',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  }
+];
+
+export const CANONICAL_CP_PLUS_4CH_DVR_ID = 'cpplus-hd-dvr-4ch';
+export const CANONICAL_CP_PLUS_4CH_DVR: Product = CANONICAL_DVR_CATALOG[0];
+
+export function isDvrProduct(p: Partial<Product>): boolean {
+  const it = String(p.itemType || '').toUpperCase();
+  const pt = String(p.productType || '').toUpperCase();
+  const sc = String(p.subCategory || '').toUpperCase();
+  const name = String(p.name || p.productName || '').toUpperCase();
+  const model = String(p.model || '').toUpperCase();
+
+  return (
+    it === 'DVR_NVR' ||
+    it === 'DVR' ||
+    it === 'NVR' ||
+    it === 'RECORDER' ||
+    pt === 'DVR' ||
+    pt === 'NVR' ||
+    pt === 'RECORDER' ||
+    sc === 'DVR' ||
+    sc === 'NVR' ||
+    name.includes('DVR') ||
+    name.includes('NVR') ||
+    name.includes('RECORDER') ||
+    model.includes('DVR') ||
+    model.includes('UVR') ||
+    model.includes('7204') ||
+    model.includes('7208') ||
+    model.includes('7216')
+  );
+}
+
+export function extractDvrChannels(p: Partial<Product>): string {
+  if (p.channels) return String(p.channels).toUpperCase().replace(/\s+/g, '');
+  const str = `${p.name || ''} ${p.productName || ''} ${p.model || ''} ${p.variant || ''}`.toUpperCase();
+  if (/16\s*(CH|CHANNEL)/i.test(str) || /1601/i.test(str) || /7216/i.test(str)) return '16CH';
+  if (/8\s*(CH|CHANNEL)/i.test(str) || /0801/i.test(str) || /7208/i.test(str)) return '8CH';
+  if (/4\s*(CH|CHANNEL)/i.test(str) || /0401/i.test(str) || /7204/i.test(str)) return '4CH';
+  return '';
+}
+
+export function extractDvrBrand(p: Partial<Product>): string {
+  const b = String(p.brand || '').toLowerCase();
+  const id = String(p.id || p.productId || '').toLowerCase();
+  if (b.includes('cp') || id.includes('cpplus') || id.includes('cp-plus')) return 'CP Plus';
+  if (b.includes('hik') || id.includes('hikvision')) return 'Hikvision';
+  if (b.includes('prama') || b.includes('proteq') || id.includes('prama') || id.includes('proteq')) return 'Prama';
+  return p.brand || '';
+}
+
+export function ensureDvrCatalogInList(items: Product[]): Product[] {
+  const result = [...items];
+
+  for (const canonical of CANONICAL_DVR_CATALOG) {
+    const canonicalBrand = extractDvrBrand(canonical);
+    const canonicalChannels = extractDvrChannels(canonical);
+
+    const exists = result.some((p) => {
+      if (p.id === canonical.id || p.productId === canonical.id) return true;
+      if (canonical.itemType === 'CABLE') {
+        return p.id === canonical.id || p.model === canonical.model;
+      }
+      if (!isDvrProduct(p)) return false;
+      const pBrand = extractDvrBrand(p);
+      const pChannels = extractDvrChannels(p);
+      return (
+        pBrand.toLowerCase() === canonicalBrand.toLowerCase() &&
+        pChannels === canonicalChannels
+      );
+    });
+
+    if (!exists) {
+      result.push(canonical);
+    }
+  }
+
+  return result;
+}
+
+export function ensureCpPlusDvrInList(items: Product[]): Product[] {
+  return ensureDvrCatalogInList(items);
+}
+
 export function subscribeToProducts(
   onData: (products: Product[]) => void,
   onError?: (err: any) => void
@@ -1311,7 +1784,7 @@ export function subscribeToProducts(
     colRef,
     (snapshot) => {
       const items = snapshot.docs.map((d) => normalizeProductFromFirestore(d.data(), d.id));
-      onData(items);
+      onData(ensureCpPlusDvrInList(items));
     },
     (err) => {
       console.warn('Products onSnapshot notice:', err?.message || err);
@@ -1722,12 +2195,13 @@ export async function fetchProductsFromFirestore(): Promise<Product[]> {
     const colRef = collection(db, COLLECTIONS.PRODUCTS);
     const snap = await getDocs(colRef);
     if (snap.empty) {
-      return [];
+      return CANONICAL_DVR_CATALOG;
     }
-    return snap.docs.map((d) => normalizeProductFromFirestore(d.data(), d.id));
+    const items = snap.docs.map((d) => normalizeProductFromFirestore(d.data(), d.id));
+    return ensureDvrCatalogInList(items);
   } catch (error) {
     console.error('Error fetching products:', error);
-    return [];
+    return CANONICAL_DVR_CATALOG;
   }
 }
 
@@ -3119,6 +3593,9 @@ export async function seedInitialProductsIfEmpty(): Promise<void> {
 
     // Ensure Surveillance HDD Catalog (Refurbished, WD, Seagate) exists in Firestore
     await ensureHddCatalogInFirestore();
+
+    // Ensure canonical CP Plus 4CH DVR exists in Firestore
+    await ensureCpPlusDvrInFirestore();
   } catch (err) {
     console.warn('Notice seeding catalog products:', err);
   }
@@ -3318,10 +3795,54 @@ export async function ensureCctvFormFactorCatalogInFirestore(): Promise<void> {
       await batch.commit();
       console.log('Expanded CCTV Camera catalog (HD, IP, WiFi, PTZ) verified/seeded into Firestore.');
     }
+
+    // Ensure CP Plus 4CH DVR exists in Firestore
+    await ensureCpPlusDvrInFirestore();
   } catch (err) {
     console.warn('Notice ensuring CCTV form factor catalog in Firestore:', err);
   }
 }
+
+/**
+ * Ensures the canonical CP Plus, Hikvision, and Prama DVR product documents exist in Firestore.
+ * AUDIT & DEDUPLICATION RULES:
+ * 1. Checks if a valid DVR record already exists in Firestore by ID or by Brand + Channels + DVR Type.
+ * 2. If it already exists: preserves same productId, never duplicates, never overwrites custom prices/images.
+ * 3. If no record exists: creates canonical DVR catalog items.
+ */
+export async function ensureDvrCatalogInFirestore(): Promise<void> {
+  try {
+    const snap = await getDocs(collection(db, COLLECTIONS.PRODUCTS));
+    const existingDocs = snap.docs.map(d => ({ id: d.id, ...d.data() } as Product));
+
+    for (const canonical of CANONICAL_DVR_CATALOG) {
+      const canonicalBrand = extractDvrBrand(canonical);
+      const canonicalChannels = extractDvrChannels(canonical);
+
+      const exists = existingDocs.some((p) => {
+        if (p.id === canonical.id || p.productId === canonical.id) return true;
+        if (!isDvrProduct(p)) return false;
+        const pBrand = extractDvrBrand(p);
+        const pChannels = extractDvrChannels(p);
+        return (
+          pBrand.toLowerCase() === canonicalBrand.toLowerCase() &&
+          pChannels === canonicalChannels
+        );
+      });
+
+      if (!exists) {
+        const docRef = doc(db, COLLECTIONS.PRODUCTS, canonical.id);
+        const formatted = formatProductToFirestore(canonical);
+        await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+        console.log(`[DVR Catalog]: Successfully provisioned canonical ${canonical.name} (${canonical.id}) into Firestore.`);
+      }
+    }
+  } catch (err) {
+    console.warn('[DVR Catalog]: Notice ensuring DVR catalog in Firestore:', err);
+  }
+}
+
+export const ensureCpPlusDvrInFirestore = ensureDvrCatalogInFirestore;
 
 /**
  * Backward compatibility alias for ensureCpPlusVariantsInFirestore

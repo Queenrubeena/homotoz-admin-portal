@@ -85,6 +85,10 @@ import {
   completeAMCVisitInFirestore,
   seedInitialAMCPlansIfEmpty,
   seedInitialProductsIfEmpty,
+  ensureDvrCatalogInFirestore,
+  ensureCpPlusDvrInFirestore,
+  calculateCostProfitPricing,
+  extractDvrChannels,
   seedInitialTechniciansIfEmpty,
   seedInitialOrdersIfEmpty,
   INITIAL_AMC_PLANS,
@@ -538,6 +542,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
     // Seed initial plans, catalog, and technicians if collections are empty (never seed mock orders)
     seedInitialAMCPlansIfEmpty().catch(console.warn);
     seedInitialProductsIfEmpty().catch(console.warn);
+    ensureCpPlusDvrInFirestore().catch(console.warn);
     seedInitialTechniciansIfEmpty().catch(console.warn);
     syncRemoteDeletedOrders().catch(console.warn);
 
@@ -933,6 +938,27 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
             canonicalSubCategory = cctvType;
           }
 
+          // Cost + Profit Pricing Calculation (GST strictly on profit)
+          const productCost = updates.productCost !== undefined ? Number(updates.productCost) : p.productCost;
+          const profitAmount = updates.profitAmount !== undefined ? Number(updates.profitAmount) : p.profitAmount;
+          let calculatedGstAmount: number;
+          let calculatedFinalPrice: number;
+
+          if (productCost !== undefined && profitAmount !== undefined && !isNaN(productCost) && !isNaN(profitAmount)) {
+            const pricing = calculateCostProfitPricing(productCost, profitAmount, gst);
+            calculatedGstAmount = pricing.gstAmount;
+            calculatedFinalPrice = pricing.finalCustomerPrice;
+          } else {
+            calculatedGstAmount = updates.gstAmount !== undefined ? Number(updates.gstAmount) : Math.round((base * gst) / 100);
+            calculatedFinalPrice = updates.finalCustomerPrice || updates.finalPrice || finalCalc;
+          }
+
+          const calculatedBasePrice = (productCost !== undefined && profitAmount !== undefined && !isNaN(productCost) && !isNaN(profitAmount))
+            ? (productCost + profitAmount)
+            : base;
+
+          const updatedChannels = updates.channels !== undefined ? updates.channels : ((p as any).channels || extractDvrChannels(p) || '');
+
           const updated: Product = {
             ...p,
             ...updates,
@@ -954,14 +980,17 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
             productName: updates.productName || updates.name || p.productName || p.name,
             model: updates.model !== undefined ? updates.model : p.model,
             variant: updates.variant !== undefined ? updates.variant : p.variant,
-            basePrice: base,
-            price: base,
+            channels: updatedChannels,
+            productCost: productCost,
+            profitAmount: profitAmount,
+            basePrice: calculatedBasePrice,
+            price: calculatedFinalPrice,
             unitType: updates.unitType !== undefined ? updates.unitType : (p.unitType || 'Per Piece'),
             gstPercent: gst,
             gstRate: gst,
-            gstAmount: Math.round((base * gst) / 100),
-            finalPrice: updates.finalCustomerPrice || updates.finalPrice || finalCalc,
-            finalCustomerPrice: updates.finalCustomerPrice || updates.finalPrice || finalCalc,
+            gstAmount: calculatedGstAmount,
+            finalPrice: calculatedFinalPrice,
+            finalCustomerPrice: calculatedFinalPrice,
             imageUrl: finalImageUrl !== undefined ? finalImageUrl : p.imageUrl,
             hasMissingImage: !(finalImageUrl !== undefined ? finalImageUrl : p.imageUrl) || (finalImageUrl !== undefined ? finalImageUrl : p.imageUrl).includes('placeholder'),
             specification: updates.specification || updates.specifications || p.specification || p.specifications,

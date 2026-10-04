@@ -14,7 +14,7 @@ import {
   CCTVFormFactorVariantDefinition,
   CCTVBrandName
 } from '../../data/cctvCatalogPresets';
-import { subscribeToOrders } from '../../services/firestoreService';
+import { subscribeToOrders, isDvrProduct, extractDvrChannels, extractDvrBrand } from '../../services/firestoreService';
 import { auth } from '../../lib/firebase';
 import { createCanonicalOrder, generateCanonicalOrderId } from '../../services/orderRepository';
 import {
@@ -416,6 +416,8 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
       const isCctv =
         p.category === 'CCTV' ||
         p.categoryName === 'CCTV' ||
+        p.categoryId === 'cat-cctv' ||
+        isDvrProduct(p) ||
         (p.subCategory && p.subCategory.toLowerCase().includes('cctv')) ||
         (p.brand && p.brand.toLowerCase() === 'proteq');
       return isCctv;
@@ -480,28 +482,58 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
 
   const cctvDvrItem = useMemo(() => {
     const hwGst = Number(settings?.defaultHardwareGst ?? 18);
+    const cameraBrand = String(cctvCameraItem?.brand || selectedBrand || '').toLowerCase();
+    const neededChannels = cctvCameraQty <= 4 ? '4CH' : cctvCameraQty <= 8 ? '8CH' : '16CH';
+
+    // 1. Try to find DVR matching brand and channels
+    const brandDvr = liveCctvItems.find((p) => {
+      if (!isDvrProduct(p)) return false;
+      const pBrand = extractDvrBrand(p).toLowerCase();
+      const pChannels = extractDvrChannels(p);
+      const matchesChan = pChannels === neededChannels;
+      const matchesBrand =
+        (cameraBrand.includes('cp') && pBrand.includes('cp')) ||
+        (cameraBrand.includes('hik') && pBrand.includes('hik')) ||
+        ((cameraBrand.includes('prama') || cameraBrand.includes('proteq')) && (pBrand.includes('prama') || pBrand.includes('proteq')));
+      return matchesBrand && matchesChan;
+    });
+    if (brandDvr) return brandDvr;
+
+    // 2. Try any DVR matching channel
+    const chanDvr = liveCctvItems.find((p) => {
+      if (!isDvrProduct(p)) return false;
+      const pChannels = extractDvrChannels(p);
+      return pChannels === neededChannels;
+    });
+    if (chanDvr) return chanDvr;
+
+    // 3. Fallback to any DVR from live items
     return (
       liveCctvItems.find(
         (p) =>
+          isDvrProduct(p) ||
           p.itemType === 'DVR_NVR' ||
-          p.id === 'proteq-hd-dvr-4ch' ||
-          (p.name && p.name.toLowerCase().includes('dvr 4'))
+          p.id === 'cpplus-hd-dvr-4ch' ||
+          p.id === 'hikvision-hd-dvr-4ch' ||
+          p.id === 'proteq-hd-dvr-4ch'
       ) || {
-        id: 'proteq-hd-dvr-4ch',
-        name: 'DVR 4 Channel',
-        productName: 'DVR 4 Channel',
-        brand: 'Proteq',
-        basePrice: 4680,
-        price: 4680,
+        id: 'cpplus-hd-dvr-4ch',
+        name: 'CP Plus 4CH DVR',
+        productName: 'CP Plus 4CH DVR',
+        brand: 'CP Plus',
+        channels: '4CH',
+        basePrice: 2700,
+        price: 2808,
         unitType: 'Per Unit',
         gstRate: hwGst,
-        finalPrice: Math.round(4680 * (1 + hwGst / 100)),
+        finalPrice: 2808,
+        finalCustomerPrice: 2808,
         active: true,
         imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
-        description: 'Proteq 4-Channel High-Definition Digital Video Recorder'
+        description: 'CP Plus 4-Channel High-Definition Digital Video Recorder'
       }
     );
-  }, [liveCctvItems, settings]);
+  }, [liveCctvItems, settings, cctvCameraItem, selectedBrand, cctvCameraQty]);
 
   const cctvWireItem = useMemo(() => {
     const hwGst = Number(settings?.defaultHardwareGst ?? 18);

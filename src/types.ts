@@ -145,6 +145,7 @@ export interface Product {
   imageUpdatedAt?: string; // Timestamp of latest image upload
   capacity?: string; // HDD Storage Capacity (e.g. 500 GB, 1 TB, 2 TB, 4 TB, 6 TB, 8 TB)
   hddType?: 'Refurbished' | 'WD' | 'Seagate' | string; // HDD Class / Brand type
+  channels?: string; // DVR / NVR Channels (e.g. '4CH', '8CH', '16CH', '32CH')
 }
 
 export type ServiceUnitType =
