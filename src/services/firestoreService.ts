@@ -72,6 +72,13 @@ import {
 import { ALL_HDD_CATALOG } from '../data/hddCatalogPresets';
 import { CANONICAL_WIRE_CATALOG, findWireInLiveProducts, isWireProduct } from '../data/wireCatalogPresets';
 export { CANONICAL_WIRE_CATALOG, findWireInLiveProducts, isWireProduct };
+import { CANONICAL_NVR_PRESETS } from '../data/recorderCatalogPresets';
+import { 
+  isRecorderProduct, 
+  classifyRecorderType, 
+  getRecorderBrand, 
+  extractRecorderChannels 
+} from '../utils/recorderClassifier';
 import { RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS } from '../data/homeSecurityPresets';
 import { sanitizeFirestoreTimestamps, parseAnyDate } from '../utils/dateUtils';
 import { sanitizeForFirestore } from './adminManagementService';
@@ -3858,6 +3865,94 @@ export async function ensureDvrCatalogInFirestore(): Promise<void> {
 }
 
 export const ensureCpPlusDvrInFirestore = ensureDvrCatalogInFirestore;
+
+/**
+ * Canonical 9 NVR Products across CP Plus, Prama, and Hikvision.
+ */
+export const CANONICAL_NVR_CATALOG: Product[] = CANONICAL_NVR_PRESETS.map((preset) => {
+  const pricing = calculateCostProfitPricing(preset.productCost, preset.profitAmount, preset.gstRate || 18);
+  return {
+    id: preset.productId,
+    productId: preset.productId,
+    name: preset.name,
+    productName: preset.name,
+    brand: preset.brand,
+    brandId: preset.brand === 'CP Plus' ? 'brand-cp-plus' : preset.brand === 'Hikvision' ? 'brand-hikvision' : 'brand-prama',
+    category: 'CCTV',
+    categoryName: 'CCTV',
+    categoryId: 'cat-cctv',
+    itemType: 'DVR_NVR',
+    productType: 'NVR',
+    subCategory: 'NVR',
+    recorderType: 'NVR',
+    recordingType: 'NVR',
+    channels: preset.channels,
+    model: preset.model,
+    sku: preset.sku,
+    variant: preset.variant,
+    unitType: preset.unitType || 'Per Unit',
+    productCost: pricing.productCost,
+    profitAmount: pricing.profitAmount,
+    gstRate: pricing.gstRate,
+    gstPercent: pricing.gstRate,
+    gstAmount: pricing.gstAmount,
+    basePrice: pricing.productCost + pricing.profitAmount,
+    price: pricing.finalCustomerPrice,
+    finalPrice: pricing.finalCustomerPrice,
+    finalCustomerPrice: pricing.finalCustomerPrice,
+    active: preset.active,
+    isActive: preset.active,
+    stock: 20,
+    currentStock: 20,
+    minStockLevel: 5,
+    stockStatus: 'In Stock',
+    imageUrl: preset.imageUrl,
+    description: preset.description,
+    specifications: preset.specifications,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  } as Product;
+});
+
+/**
+ * Ensures the 9 canonical NVR catalog products exist in Firestore.
+ * Rules:
+ * 1. Checks Firestore for existing NVR records matching productId or (brand + channels + NVR type).
+ * 2. If it already exists: preserves same productId, never duplicates, never overwrites custom prices/images.
+ * 3. If no record exists: provisions canonical NVR items into Firestore.
+ */
+export async function ensureNvrCatalogInFirestore(): Promise<void> {
+  try {
+    const snap = await getDocs(collection(db, COLLECTIONS.PRODUCTS));
+    const existingDocs = snap.docs.map(d => ({ id: d.id, ...d.data() } as Product));
+
+    for (const canonical of CANONICAL_NVR_CATALOG) {
+      const canonicalBrand = canonical.brand;
+      const canonicalChannels = canonical.channels;
+
+      const exists = existingDocs.some((p) => {
+        if (p.id === canonical.id || p.productId === canonical.id) return true;
+        const pType = classifyRecorderType(p);
+        if (pType !== 'NVR') return false;
+        const pBrand = getRecorderBrand(p);
+        const pChannels = extractRecorderChannels(p);
+        return (
+          pBrand.toLowerCase() === canonicalBrand.toLowerCase() &&
+          pChannels === canonicalChannels
+        );
+      });
+
+      if (!exists) {
+        const docRef = doc(db, COLLECTIONS.PRODUCTS, canonical.id);
+        const formatted = formatProductToFirestore(canonical);
+        await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+        console.log(`[NVR Catalog]: Successfully provisioned canonical ${canonical.name} (${canonical.id}) into Firestore.`);
+      }
+    }
+  } catch (err) {
+    console.warn('[NVR Catalog]: Notice ensuring NVR catalog in Firestore:', err);
+  }
+}
 
 /**
  * Backward compatibility alias for ensureCpPlusVariantsInFirestore

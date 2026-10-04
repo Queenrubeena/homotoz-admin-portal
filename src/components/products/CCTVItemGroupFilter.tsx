@@ -1,9 +1,11 @@
 import React from 'react';
 import { CCTVItemGroup, CCTV_ITEM_GROUPS, Product } from '../../types';
 import { isDvrProduct } from '../../services/firestoreService';
+import { isRecorderProduct, classifyRecorderType } from '../../utils/recorderClassifier';
 import { 
   Camera, 
   HardDrive, 
+  Network,
   Database, 
   Zap, 
   Cable, 
@@ -18,6 +20,7 @@ import {
 const ICON_MAP: Record<string, LucideIcon> = {
   Camera,
   HardDrive,
+  Network,
   Database,
   Zap,
   Cable,
@@ -84,9 +87,18 @@ export const CCTVItemGroupFilter: React.FC<CCTVItemGroupFilterProps> = ({
         {/* Individual Item Groups */}
         {CCTV_ITEM_GROUPS.map((grp) => {
           const IconComp = ICON_MAP[grp.iconName] || Box;
-          const count = cctvProducts.filter(p =>
-            grp.key === 'DVR_NVR' ? isDvrProduct(p) : p.itemType === grp.key
-          ).length;
+          const count = cctvProducts.filter((p) => {
+            if (grp.key === 'DVR') {
+              return isRecorderProduct(p) && classifyRecorderType(p) === 'DVR';
+            }
+            if (grp.key === 'NVR') {
+              return isRecorderProduct(p) && classifyRecorderType(p) === 'NVR';
+            }
+            if (grp.key === 'DVR_NVR') {
+              return isDvrProduct(p);
+            }
+            return p.itemType === grp.key;
+          }).length;
           const isSelected = selectedGroup === grp.key;
 
           return (

@@ -24,6 +24,8 @@ export const CCTV_CAMERA_TYPES: CCTVCameraType[] = [
 export type CCTVItemGroup = 
   | 'CAMERA'
   | 'DVR_NVR'
+  | 'DVR'
+  | 'NVR'
   | 'STORAGE'
   | 'POWER_SUPPLY'
   | 'CABLE'
@@ -44,7 +46,8 @@ export interface CCTVItemGroupMeta {
 
 export const CCTV_ITEM_GROUPS: CCTVItemGroupMeta[] = [
   { key: 'CAMERA', label: 'Cameras', shortLabel: 'Camera', defaultUnit: 'Per Piece', description: 'HD, IP, WiFi & PTZ Surveillance Cameras', iconName: 'Camera' },
-  { key: 'DVR_NVR', label: 'DVR / NVR', shortLabel: 'DVR/NVR', defaultUnit: 'Per Unit', description: '4 / 8 / 16 / 32 Channel Video Recorders', iconName: 'HardDrive' },
+  { key: 'DVR', label: '1. DVR Recorders', shortLabel: 'DVR', defaultUnit: 'Per Unit', description: '4 / 8 / 16 Channel HD Coaxial Video Recorders', iconName: 'HardDrive' },
+  { key: 'NVR', label: '2. NVR Recorders', shortLabel: 'NVR', defaultUnit: 'Per Unit', description: '4 / 8 / 16 Channel IP Network Video Recorders', iconName: 'Network' },
   { key: 'STORAGE', label: 'Storage / HDD', shortLabel: 'Storage', defaultUnit: 'Per Unit', description: 'Surveillance Hard Drives (500GB - 6TB+)', iconName: 'Database' },
   { key: 'POWER_SUPPLY', label: 'Power Supply', shortLabel: 'Power', defaultUnit: 'Per Unit', description: '4 / 8 / 16 Channel Camera SMPS', iconName: 'Zap' },
   { key: 'WIRE', label: 'CCTV Wire (3+1)', shortLabel: 'Wire', defaultUnit: 'Per Meter', description: 'CP Plus, D-Link & Alloy 3+1 CCTV Coaxial Wire', iconName: 'Cable' },
@@ -148,6 +151,9 @@ export interface Product {
   capacity?: string; // HDD Storage Capacity (e.g. 500 GB, 1 TB, 2 TB, 4 TB, 6 TB, 8 TB)
   hddType?: 'Refurbished' | 'WD' | 'Seagate' | string; // HDD Class / Brand type
   channels?: string; // DVR / NVR Channels (e.g. '4CH', '8CH', '16CH', '32CH')
+  recorderType?: 'DVR' | 'NVR'; // Canonical recorder type
+  recordingType?: 'DVR' | 'NVR'; // Alias for recorderType
+  deviceType?: string; // Device classification
   wireType?: 'Branded' | 'Non-Branded' | string; // Wire brand type
 }
 
