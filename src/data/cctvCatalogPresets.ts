@@ -57,7 +57,7 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     description: 'Prama 4-Channel High-Definition Digital Video Recorder with real-time remote monitoring and smart motion alert support.',
     basePrice: 4680,
     unitType: 'Per Unit',
-    imageUrl: ''
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80'
   },
   {
     productId: 'proteq-hd-dvr-8ch',
@@ -71,7 +71,7 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     description: 'Prama 8-Channel Surveillance DVR engineered for medium homes, retail shops, and commercial offices.',
     basePrice: 5265,
     unitType: 'Per Unit',
-    imageUrl: ''
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80'
   },
   {
     productId: 'proteq-hd-dvr-16ch',
@@ -85,7 +85,7 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     description: 'Prama 16-Channel Commercial Video Recorder for warehouses, educational campuses, and industrial sites.',
     basePrice: 8775,
     unitType: 'Per Unit',
-    imageUrl: ''
+    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80'
   },
 
   // 2. Cameras (Hardware) - 2 MP ONLY
@@ -589,6 +589,7 @@ export interface CCTVFormFactorVariantDefinition {
   brand: CCTVBrandName;
   brandId: string;
   model: string;
+  sku?: string;
   variant: string;
   specifications: string;
   description: string;

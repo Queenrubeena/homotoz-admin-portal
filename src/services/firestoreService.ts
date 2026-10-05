@@ -166,10 +166,21 @@ export const formatProductToFirestore = (p: Partial<Product>): Record<string, an
   const now = new Date().toISOString();
   const gstRate = Number(p.gstRate ?? p.gstPercent ?? 18);
 
-  // Canonical Cost + Profit calculation (GST calculated ONLY on Profit, NOT on Product Cost)
+  // Canonical Cost + Profit calculation:
+  // If productCost and profitAmount are provided, compute pricing.
+  // CRITICAL: NEVER overwrite admin-edited finalCustomerPrice with guessed values!
   let pricing: CostProfitPricing;
   if (p.productCost !== undefined && p.profitAmount !== undefined && !isNaN(Number(p.productCost)) && !isNaN(Number(p.profitAmount))) {
     pricing = calculateCostProfitPricing(p.productCost, p.profitAmount, gstRate);
+  } else if (p.finalCustomerPrice !== undefined && Number(p.finalCustomerPrice) > 0) {
+    const fPrice = Number(p.finalCustomerPrice);
+    pricing = {
+      productCost: p.productCost !== undefined ? Number(p.productCost) : Math.round(fPrice * 0.75),
+      profitAmount: p.profitAmount !== undefined ? Number(p.profitAmount) : Math.round(fPrice * 0.25 / 1.18),
+      gstRate: gstRate,
+      gstAmount: p.gstAmount !== undefined ? Number(p.gstAmount) : Math.round((fPrice * 0.25 / 1.18) * 0.18),
+      finalCustomerPrice: fPrice
+    };
   } else {
     pricing = getInitialCostAndProfit(p);
   }
@@ -426,24 +437,28 @@ export const normalizeProductFromFirestore = (docData: any, docId: string): Prod
      String(docData.name || docData.productName || '').toLowerCase().includes('wifi') ||
      String(docData.name || docData.productName || '').toLowerCase().includes('ezykam'));
 
-  let normalizedModel = docData.model || id;
-  let normalizedSku = docData.sku || docData.model || id;
+  let normalizedModel = docData.model || '';
+  let normalizedSku = docData.sku || '';
   let normalizedResolution = docData.resolution || '';
 
   if (isCpPlusWiFiCamera) {
-    if (id === 'cpplus-wifi-camera-2mp-pt' || normalizedResolution.includes('2') || normalizedModel.includes('E28') || normalizedModel.includes('E25')) {
-      normalizedResolution = '2 MP';
-      normalizedModel = 'CP-E28Q';
-      normalizedSku = 'CP-E28Q';
-    } else if (id === 'cpplus-wifi-camera-3mp-pt' || normalizedResolution.includes('3') || normalizedModel.includes('P34') || normalizedModel.includes('E35')) {
-      normalizedResolution = '3 MP';
-      normalizedModel = 'CP-P34Q';
-      normalizedSku = 'CP-P34Q';
-    } else if (id === 'cpplus-wifi-camera-4mp-outdoor' || normalizedResolution.includes('4') || normalizedModel.includes('243') || normalizedModel.includes('V32')) {
-      normalizedResolution = '4 MP';
-      normalizedModel = 'CP-243Q';
-      normalizedSku = 'CP-243Q';
+    if (!normalizedResolution) {
+      if (id === 'cpplus-wifi-camera-2mp-pt') normalizedResolution = '2 MP';
+      else if (id === 'cpplus-wifi-camera-3mp-pt') normalizedResolution = '3 MP';
+      else if (id === 'cpplus-wifi-camera-4mp-outdoor') normalizedResolution = '4 MP';
     }
+    if (!normalizedModel) {
+      if (id === 'cpplus-wifi-camera-2mp-pt' || normalizedResolution.includes('2')) normalizedModel = 'CP-E28Q';
+      else if (id === 'cpplus-wifi-camera-3mp-pt' || normalizedResolution.includes('3')) normalizedModel = 'CP-P34Q';
+      else if (id === 'cpplus-wifi-camera-4mp-outdoor' || normalizedResolution.includes('4')) normalizedModel = 'CP-243Q';
+      else normalizedModel = id;
+    }
+    if (!normalizedSku) {
+      normalizedSku = normalizedModel;
+    }
+  } else {
+    if (!normalizedModel) normalizedModel = id;
+    if (!normalizedSku) normalizedSku = normalizedModel;
   }
 
   let normalizedName = docData.productName || docData.name || 'Smart Device';
@@ -3513,101 +3528,109 @@ export async function seedInitialOrdersIfEmpty(): Promise<void> {
 export async function seedInitialProductsIfEmpty(): Promise<void> {
   try {
     const snap = await getDocs(collection(db, COLLECTIONS.PRODUCTS));
-    const hasCctv = !snap.empty && snap.docs.some((d) => d.data().category === 'CCTV');
-    const hasHomeSec = !snap.empty && snap.docs.some((d) => d.data().category === 'Home Security');
+    const existingIds = new Set(snap.docs.map((d) => d.id));
 
-    if (snap.empty || !hasCctv || !hasHomeSec) {
-      const batch = writeBatch(db);
-      if (snap.empty || !hasCctv) {
-        for (const item of RAW_PRAMA_CCTV_MASTER_DEFINITIONS) {
-          const docRef = doc(db, COLLECTIONS.PRODUCTS, item.productId);
-          const effectiveGst = item.itemType === 'INSTALLATION' ? 18 : 18;
-          const finalPrice = Math.round(item.basePrice + (item.basePrice * effectiveGst) / 100);
-          const formatted = formatProductToFirestore({
-            productId: item.productId,
-            id: item.productId,
-            categoryId: 'cat-cctv',
-            categoryName: 'CCTV',
-            category: 'CCTV',
-            itemType: item.itemType,
-            productType: item.cameraType || item.itemType,
-            subCategory: item.cameraType || item.itemType,
-            cameraType: item.cameraType,
-            resolution: item.resolution,
-            indoorOutdoor: item.indoorOutdoor,
-            cameraStyle: item.cameraStyle,
-            brand: item.brand,
-            brandId: 'brand-prama',
-            model: item.model,
-            variant: item.variant,
-            name: item.name,
-            productName: item.name,
-            specification: item.specifications,
-            specifications: item.specifications,
-            description: item.description,
-            basePrice: item.basePrice,
-            price: item.basePrice,
-            unitType: item.unitType,
-            gstRate: effectiveGst,
-            gstPercent: effectiveGst,
-            finalPrice: finalPrice,
-            finalCustomerPrice: finalPrice,
-            imageUrl: item.imageUrl || '',
-            active: true,
-            isActive: true,
-            stock: 15,
-            currentStock: 15,
-            minStockLevel: 5,
-            stockStatus: 'In Stock'
-          });
-          batch.set(docRef, sanitizeForFirestore(formatted), { merge: true });
-        }
+    // STRICT RULE: Existing Firestore product data is MASTER.
+    // If product doc exists -> DO NOT overwrite admin-edited price/image.
+    // Only create defaults when document does NOT exist.
+    const batch = writeBatch(db);
+    let needsCommit = false;
+
+    for (const item of RAW_PRAMA_CCTV_MASTER_DEFINITIONS) {
+      if (!existingIds.has(item.productId)) {
+        const docRef = doc(db, COLLECTIONS.PRODUCTS, item.productId);
+        const effectiveGst = item.itemType === 'INSTALLATION' ? 18 : 18;
+        const finalPrice = Math.round(item.basePrice + (item.basePrice * effectiveGst) / 100);
+        const formatted = formatProductToFirestore({
+          productId: item.productId,
+          id: item.productId,
+          categoryId: 'cat-cctv',
+          categoryName: 'CCTV',
+          category: 'CCTV',
+          itemType: item.itemType,
+          productType: item.cameraType || item.itemType,
+          subCategory: item.cameraType || item.itemType,
+          cameraType: item.cameraType,
+          resolution: item.resolution,
+          indoorOutdoor: item.indoorOutdoor,
+          cameraStyle: item.cameraStyle,
+          brand: item.brand,
+          brandId: 'brand-prama',
+          model: item.model,
+          variant: item.variant,
+          name: item.name,
+          productName: item.name,
+          specification: item.specifications,
+          specifications: item.specifications,
+          description: item.description,
+          basePrice: item.basePrice,
+          price: item.basePrice,
+          unitType: item.unitType,
+          gstRate: effectiveGst,
+          gstPercent: effectiveGst,
+          finalPrice: finalPrice,
+          finalCustomerPrice: finalPrice,
+          imageUrl: item.imageUrl || '',
+          active: true,
+          isActive: true,
+          stock: 15,
+          currentStock: 15,
+          minStockLevel: 5,
+          stockStatus: 'In Stock'
+        });
+        batch.set(docRef, sanitizeForFirestore(formatted), { merge: true });
+        existingIds.add(item.productId);
+        needsCommit = true;
       }
+    }
 
-      if (snap.empty || !hasHomeSec) {
-        for (const item of RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS) {
-          const docRef = doc(db, COLLECTIONS.PRODUCTS, item.productId);
-          const effectiveGst = item.itemType === 'INSTALLATION' ? 18 : 18;
-          const finalPrice = item.basePrice > 0 ? Math.round(item.basePrice + (item.basePrice * effectiveGst) / 100) : 0;
-          const formatted = formatProductToFirestore({
-            productId: item.productId,
-            id: item.productId,
-            categoryId: 'cat-homesecurity',
-            categoryName: 'Home Security',
-            category: 'Home Security',
-            subCategory: 'Audio Door Phone',
-            productType: 'Single Floor Kit',
-            itemType: item.itemType,
-            brand: item.brand,
-            brandId: 'brand-yashicom',
-            name: item.name,
-            productName: item.name,
-            model: item.model,
-            variant: item.variant,
-            specification: item.specifications,
-            specifications: item.specifications,
-            description: item.description,
-            basePrice: item.basePrice,
-            price: item.basePrice,
-            unitType: item.unitType,
-            gstRate: effectiveGst,
-            gstPercent: effectiveGst,
-            finalPrice: finalPrice,
-            finalCustomerPrice: finalPrice,
-            imageUrl: item.imageUrl || '',
-            active: true,
-            isActive: true,
-            stock: 15,
-            currentStock: 15,
-            minStockLevel: 5,
-            stockStatus: 'In Stock'
-          });
-          batch.set(docRef, sanitizeForFirestore(formatted), { merge: true });
-        }
+    for (const item of RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS) {
+      if (!existingIds.has(item.productId)) {
+        const docRef = doc(db, COLLECTIONS.PRODUCTS, item.productId);
+        const effectiveGst = item.itemType === 'INSTALLATION' ? 18 : 18;
+        const finalPrice = item.basePrice > 0 ? Math.round(item.basePrice + (item.basePrice * effectiveGst) / 100) : 0;
+        const formatted = formatProductToFirestore({
+          productId: item.productId,
+          id: item.productId,
+          categoryId: 'cat-homesecurity',
+          categoryName: 'Home Security',
+          category: 'Home Security',
+          subCategory: 'Audio Door Phone',
+          productType: 'Single Floor Kit',
+          itemType: item.itemType,
+          brand: item.brand,
+          brandId: 'brand-yashicom',
+          name: item.name,
+          productName: item.name,
+          model: item.model,
+          variant: item.variant,
+          specification: item.specifications,
+          specifications: item.specifications,
+          description: item.description,
+          basePrice: item.basePrice,
+          price: item.basePrice,
+          unitType: item.unitType,
+          gstRate: effectiveGst,
+          gstPercent: effectiveGst,
+          finalPrice: finalPrice,
+          finalCustomerPrice: finalPrice,
+          imageUrl: item.imageUrl || '',
+          active: true,
+          isActive: true,
+          stock: 15,
+          currentStock: 15,
+          minStockLevel: 5,
+          stockStatus: 'In Stock'
+        });
+        batch.set(docRef, sanitizeForFirestore(formatted), { merge: true });
+        existingIds.add(item.productId);
+        needsCommit = true;
       }
+    }
 
+    if (needsCommit) {
       await batch.commit();
-      console.log('Catalog products successfully seeded into Cloud Firestore.');
+      console.log('Missing catalog products safely seeded into Cloud Firestore.');
     }
 
     // Ensure full CCTV Form Factor catalog (Proteq, CP Plus, Hikvision) and Brands exist in Firestore
@@ -3705,23 +3728,6 @@ export async function ensureCctvFormFactorCatalogInFirestore(): Promise<void> {
             }
             if (p.description && typeof p.description === 'string') {
               updates.description = p.description.replace(/proteq/gi, 'Prama');
-            }
-            if (pDoc.id === 'proteq-hd-camera-bullet-3mp') {
-              updates.name = 'Prama 2 MP HD Camera - Colour View + Mic (Bullet)';
-              updates.productName = 'Prama 2 MP HD Camera - Colour View + Mic (Bullet)';
-              updates.resolution = '2 MP';
-              updates.variant = 'Colour View + Mic';
-              updates.model = 'PT-NC212B-CVM';
-              updates.cameraStyle = 'Bullet';
-              updates.indoorOutdoor = 'Outdoor';
-            } else if (pDoc.id === 'proteq-hd-camera-dome-3mp') {
-              updates.name = 'Prama 2 MP HD Camera - Colour View + Mic (Dome)';
-              updates.productName = 'Prama 2 MP HD Camera - Colour View + Mic (Dome)';
-              updates.resolution = '2 MP';
-              updates.variant = 'Colour View + Mic';
-              updates.model = 'PT-NC212D-CVM';
-              updates.cameraStyle = 'Dome';
-              updates.indoorOutdoor = 'Indoor';
             }
             batch.update(doc(db, COLLECTIONS.PRODUCTS, pDoc.id), updates);
             needsCommit = true;
@@ -4144,13 +4150,6 @@ export async function ensureWireCatalogInFirestore(): Promise<void> {
         if (!live.wireType) updates.wireType = canonical.wireType;
         if (!live.itemType || live.itemType === 'CABLE') updates.itemType = 'WIRE';
         if (!live.unitType) updates.unitType = canonical.unitType;
-        if (live.productCost === undefined || live.profitAmount === undefined) {
-          const pricing = getInitialCostAndProfit(live, { basePrice: canonical.basePrice });
-          updates.productCost = pricing.productCost;
-          updates.profitAmount = pricing.profitAmount;
-          updates.gstAmount = pricing.gstAmount;
-          updates.finalCustomerPrice = pricing.finalCustomerPrice;
-        }
         if (Object.keys(updates).length > 0) {
           await setDoc(doc(db, COLLECTIONS.PRODUCTS, targetId), sanitizeForFirestore(updates), { merge: true });
         }

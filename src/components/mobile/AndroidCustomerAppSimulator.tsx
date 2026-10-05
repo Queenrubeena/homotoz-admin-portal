@@ -15,6 +15,8 @@ import {
   CCTVBrandName
 } from '../../data/cctvCatalogPresets';
 import { subscribeToOrders, isDvrProduct, extractDvrChannels, extractDvrBrand } from '../../services/firestoreService';
+import { CANONICAL_DVR_PRESETS } from '../../data/recorderCatalogPresets';
+import { classifyRecorderType, getRecorderBrand, extractRecorderChannels } from '../../utils/recorderClassifier';
 import { CANONICAL_WIRE_CATALOG, findWireInLiveProducts } from '../../data/wireCatalogPresets';
 import { auth } from '../../lib/firebase';
 import { createCanonicalOrder, generateCanonicalOrderId } from '../../services/orderRepository';
@@ -297,7 +299,8 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
   const [selectedCctvCameraId, setSelectedCctvCameraId] = useState<string>('cpplus-hd-camera-2.4mp-basic-bullet');
   const [selectedCctvCameraType, setSelectedCctvCameraType] = useState<CCTVCameraType>('HD Camera');
   const [selectedCctvResolution, setSelectedCctvResolution] = useState<string>('2.4 MP');
-  const [cctvIncludeDvr, setCctvIncludeDvr] = useState<boolean>(true);
+  const [cctvIncludeDvr, setCctvIncludeDvr] = useState<boolean>(false);
+  const [selectedDvrId, setSelectedDvrId] = useState<string | null>(null);
   const [cctvIncludePowerSupply, setCctvIncludePowerSupply] = useState<boolean>(true);
   const [cctvIncludeInstallation, setCctvIncludeInstallation] = useState<boolean>(true);
   const [cctvIncludeHdd, setCctvIncludeHdd] = useState<boolean>(true);
@@ -482,60 +485,97 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     };
   }, [liveCctvItems, products, selectedCctvCameraId, settings]);
 
+  // Helper to resolve image from Firestore canonical fields:
+  // imageUrl, image, productImage, photoUrl, thumbnail, images[0]
+  // with Coil cache key using imageUrl + imageUpdatedAt for immediate refresh
+  const resolveProductImage = (p: any): string => {
+    if (!p) return '';
+    const candidate =
+      (p.imageUrl && typeof p.imageUrl === 'string' && p.imageUrl.trim() !== '') ? p.imageUrl :
+      (p.image && typeof p.image === 'string' && p.image.trim() !== '') ? p.image :
+      (p.productImage && typeof p.productImage === 'string' && p.productImage.trim() !== '') ? p.productImage :
+      (p.photoUrl && typeof p.photoUrl === 'string' && p.photoUrl.trim() !== '') ? p.photoUrl :
+      (p.thumbnail && typeof p.thumbnail === 'string' && p.thumbnail.trim() !== '') ? p.thumbnail :
+      (Array.isArray(p.images) && p.images.length > 0 && typeof p.images[0] === 'string' && p.images[0].trim() !== '' ? p.images[0] : '');
+
+    if (!candidate) {
+      const preset = CANONICAL_DVR_PRESETS.find(pr => pr.productId === p.id || pr.productId === p.productId);
+      if (preset?.imageUrl) return preset.imageUrl;
+      return '';
+    }
+
+    const trimmed = candidate.trim();
+    const version = p.imageUpdatedAt || p.updatedAt;
+    if (version && !trimmed.startsWith('data:')) {
+      const sep = trimmed.includes('?') ? '&' : '?';
+      return `${trimmed}${sep}v=${encodeURIComponent(version)}`;
+    }
+    return trimmed;
+  };
+
+  // Determine currently selected camera brand (CP Plus, Hikvision, Prama)
+  const currentCameraBrand = useMemo<'CP Plus' | 'Hikvision' | 'Prama'>(() => {
+    const raw = String(cctvCameraItem?.brand || selectedBrand || '').toLowerCase();
+    if (raw.includes('hik')) return 'Hikvision';
+    if (raw.includes('prama') || raw.includes('proteq')) return 'Prama';
+    return 'CP Plus';
+  }, [cctvCameraItem, selectedBrand]);
+
+  // 3 DVR Cards for currently selected camera brand: 4CH, 8CH, 16CH
+  const brandDvrCards = useMemo(() => {
+    const channels: ('4CH' | '8CH' | '16CH')[] = ['4CH', '8CH', '16CH'];
+    const brand = currentCameraBrand;
+
+    return channels.map((ch) => {
+      // Find matching DVR in live Firestore products
+      const prod = products.find((p) => {
+        if (!isDvrProduct(p)) return false;
+        const pType = classifyRecorderType(p);
+        if (pType !== 'DVR') return false;
+        const pBrand = getRecorderBrand(p);
+        const pChan = extractRecorderChannels(p) || p.channels;
+
+        const brandMatches =
+          (brand === 'CP Plus' && (pBrand === 'CP Plus' || p.id.includes('cpplus'))) ||
+          (brand === 'Hikvision' && (pBrand === 'Hikvision' || p.id.includes('hikvision'))) ||
+          (brand === 'Prama' && (pBrand === 'Prama' || pBrand === 'Proteq' || p.id.includes('proteq') || p.id.includes('prama')));
+
+        return brandMatches && pChan === ch;
+      }) || products.find((p) => {
+        if (brand === 'CP Plus' && p.id === `cpplus-hd-dvr-${ch.toLowerCase()}`) return true;
+        if (brand === 'Hikvision' && p.id === `hikvision-hd-dvr-${ch.toLowerCase()}`) return true;
+        if (brand === 'Prama' && (p.id === `proteq-hd-dvr-${ch.toLowerCase()}` || p.id === `prama-hd-dvr-${ch.toLowerCase()}`)) return true;
+        return false;
+      });
+
+      const preset = CANONICAL_DVR_PRESETS.find((pr) => pr.brand === brand && pr.channels === ch);
+      const displayName = `${brand} ${ch} DVR`;
+      const modelOrSku = prod?.model || prod?.sku || preset?.model || preset?.sku || '';
+      const finalPrice = Number(prod?.finalCustomerPrice ?? prod?.price ?? (preset ? preset.productCost + preset.profitAmount + Math.round((preset.profitAmount * (preset.gstRate || 18)) / 100) : 0));
+      const resolvedImage = resolveProductImage(prod || preset);
+      const docId = prod?.id || preset?.productId || `${brand.toLowerCase()}-hd-dvr-${ch.toLowerCase()}`;
+
+      return {
+        channel: ch,
+        brand,
+        displayName,
+        modelOrSku,
+        product: prod || null,
+        finalPrice,
+        resolvedImage,
+        id: docId
+      };
+    });
+  }, [products, currentCameraBrand]);
+
   const cctvDvrItem = useMemo(() => {
-    const hwGst = Number(settings?.defaultHardwareGst ?? 18);
-    const cameraBrand = String(cctvCameraItem?.brand || selectedBrand || '').toLowerCase();
-    const neededChannels = cctvCameraQty <= 4 ? '4CH' : cctvCameraQty <= 8 ? '8CH' : '16CH';
-
-    // 1. Try to find DVR matching brand and channels
-    const brandDvr = liveCctvItems.find((p) => {
-      if (!isDvrProduct(p)) return false;
-      const pBrand = extractDvrBrand(p).toLowerCase();
-      const pChannels = extractDvrChannels(p);
-      const matchesChan = pChannels === neededChannels;
-      const matchesBrand =
-        (cameraBrand.includes('cp') && pBrand.includes('cp')) ||
-        (cameraBrand.includes('hik') && pBrand.includes('hik')) ||
-        ((cameraBrand.includes('prama') || cameraBrand.includes('proteq')) && (pBrand.includes('prama') || pBrand.includes('proteq')));
-      return matchesBrand && matchesChan;
-    });
-    if (brandDvr) return brandDvr;
-
-    // 2. Try any DVR matching channel
-    const chanDvr = liveCctvItems.find((p) => {
-      if (!isDvrProduct(p)) return false;
-      const pChannels = extractDvrChannels(p);
-      return pChannels === neededChannels;
-    });
-    if (chanDvr) return chanDvr;
-
-    // 3. Fallback to any DVR from live items
-    return (
-      liveCctvItems.find(
-        (p) =>
-          isDvrProduct(p) ||
-          p.itemType === 'DVR_NVR' ||
-          p.id === 'cpplus-hd-dvr-4ch' ||
-          p.id === 'hikvision-hd-dvr-4ch' ||
-          p.id === 'proteq-hd-dvr-4ch'
-      ) || {
-        id: 'cpplus-hd-dvr-4ch',
-        name: 'CP Plus 4CH DVR',
-        productName: 'CP Plus 4CH DVR',
-        brand: 'CP Plus',
-        channels: '4CH',
-        basePrice: 2700,
-        price: 2808,
-        unitType: 'Per Unit',
-        gstRate: hwGst,
-        finalPrice: 2808,
-        finalCustomerPrice: 2808,
-        active: true,
-        imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80',
-        description: 'CP Plus 4-Channel High-Definition Digital Video Recorder'
-      }
-    );
-  }, [liveCctvItems, settings, cctvCameraItem, selectedBrand, cctvCameraQty]);
+    if (!cctvIncludeDvr || !selectedDvrId) return null;
+    const match = products.find((p) => p.id === selectedDvrId || p.productId === selectedDvrId);
+    if (match) return match;
+    const card = brandDvrCards.find((c) => c.id === selectedDvrId);
+    if (card?.product) return card.product;
+    return null;
+  }, [cctvIncludeDvr, selectedDvrId, products, brandDvrCards]);
 
   // Canonical Wire Products live mapped from Firestore
   const liveWireProducts = useMemo(() => {
@@ -947,7 +987,13 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     if (selectedCategory === 'CCTV') {
       const camBase = (cctvCameraItem.basePrice ?? cctvCameraItem.price ?? 0) * cctvCameraQty;
       const camRate = cctvCameraItem.basePrice ?? cctvCameraItem.price ?? 0;
-      const dvrBase = cctvIncludeDvr ? (cctvDvrItem.basePrice ?? cctvDvrItem.price ?? 0) : 0;
+      const dvrFinal = (cctvIncludeDvr && cctvDvrItem)
+        ? Number(cctvDvrItem.finalCustomerPrice ?? cctvDvrItem.price ?? 0)
+        : 0;
+      const dvrGstRate = Number(cctvDvrItem?.gstRate ?? cctvDvrItem?.gstPercent ?? hardwareGstRate);
+      const dvrBase = (cctvIncludeDvr && cctvDvrItem)
+        ? Number(cctvDvrItem.basePrice ?? (dvrFinal > 0 ? Math.round(dvrFinal / (1 + dvrGstRate / 100)) : 0))
+        : 0;
       const wireRate = cctvWireItem.basePrice ?? cctvWireItem.price ?? 0;
       const wireBase = wireRate * wireMeters;
       const psBase = cctvIncludePowerSupply ? (cctvPowerSupplyItem.basePrice ?? cctvPowerSupplyItem.price ?? 0) : 0;
@@ -959,7 +1005,11 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
       const totalBase = hardwareBase + serviceBase;
 
       const camGst = Math.round((camBase * Number(cctvCameraItem.gstRate ?? cctvCameraItem.gstPercent ?? hardwareGstRate)) / 100);
-      const dvrGst = Math.round((dvrBase * Number(cctvDvrItem.gstRate ?? cctvDvrItem.gstPercent ?? hardwareGstRate)) / 100);
+      const dvrGst = (cctvIncludeDvr && cctvDvrItem)
+        ? (cctvDvrItem.gstAmount !== undefined && !isNaN(Number(cctvDvrItem.gstAmount))
+            ? Number(cctvDvrItem.gstAmount)
+            : Math.round((dvrBase * dvrGstRate) / 100))
+        : 0;
       const wireGst = Math.round((wireBase * Number(cctvWireItem.gstRate ?? cctvWireItem.gstPercent ?? hardwareGstRate)) / 100);
       const psGst = Math.round((psBase * Number(cctvPowerSupplyItem.gstRate ?? cctvPowerSupplyItem.gstPercent ?? hardwareGstRate)) / 100);
       const hddGst = Math.round((hddBase * Number(cctvHddItem.gstRate ?? cctvHddItem.gstPercent ?? hardwareGstRate)) / 100);
@@ -1165,7 +1215,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
       : isCctv
       ? [
           `${cctvCameraQty}x ${cctvCameraItem.name}`,
-          cctvIncludeDvr ? `1x ${cctvDvrItem.name}` : null,
+          cctvIncludeDvr && cctvDvrItem ? `1x ${cctvDvrItem.name?.replace(/\bProteq\b/gi, 'Prama') || `${currentCameraBrand} DVR`}` : null,
           `${wireMeters}m 3+1 CCTV Cable`,
           cctvIncludePowerSupply ? `1x ${cctvPowerSupplyItem.name}` : null,
           cctvIncludeHdd ? `1x ${cctvHddItem.name}` : null,
@@ -1205,13 +1255,13 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
             quantity: cctvCameraQty,
             totalPrice: calculatedBill.camBase
           },
-          ...(cctvIncludeDvr
+          ...(cctvIncludeDvr && cctvDvrItem
             ? [
                 {
                   type: 'Product' as const,
                   itemId: cctvDvrItem.id,
-                  title: cctvDvrItem.name || 'DVR 4 Channel',
-                  unitPrice: cctvDvrItem.basePrice ?? cctvDvrItem.price ?? 0,
+                  title: cctvDvrItem.name?.replace(/\bProteq\b/gi, 'Prama') || `${currentCameraBrand} DVR`,
+                  unitPrice: cctvDvrItem.finalCustomerPrice ?? cctvDvrItem.price ?? 0,
                   quantity: 1,
                   totalPrice: calculatedBill.dvrBase
                 }
@@ -2882,18 +2932,144 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                       </div>
                     </div>
 
+                    {/* Dedicated DVR Selection Screen: CP Plus, Hikvision, or Prama */}
+                    <div className="p-3.5 bg-slate-900 rounded-2xl border border-slate-800 space-y-3 shadow-md">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <div className="font-bold text-white text-xs flex items-center gap-1.5">
+                            <HardDrive className="w-3.5 h-3.5 text-blue-400" />
+                            Digital Video Recorder (DVR)
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            Showing {currentCameraBrand} DVRs (Optional)
+                          </div>
+                        </div>
+
+                        {/* Optional skip / clear selection button */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCctvIncludeDvr(false);
+                            setSelectedDvrId(null);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                            !cctvIncludeDvr
+                              ? 'bg-slate-700 text-white shadow-xs'
+                              : 'bg-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Skip DVR
+                        </button>
+                      </div>
+
+                      {/* 3 CARDS: 4CH DVR, 8CH DVR, 16CH DVR */}
+                      <div className="grid grid-cols-1 gap-2">
+                        {brandDvrCards.map((card) => {
+                          const isSelected = cctvIncludeDvr && selectedDvrId === card.id;
+                          const rawPrice = card.finalPrice;
+                          const img = card.resolvedImage;
+
+                          return (
+                            <div
+                              key={card.channel}
+                              onClick={() => {
+                                if (isSelected) {
+                                  setCctvIncludeDvr(false);
+                                  setSelectedDvrId(null);
+                                } else {
+                                  setCctvIncludeDvr(true);
+                                  setSelectedDvrId(card.id);
+                                }
+                              }}
+                              className={`p-2.5 rounded-xl border transition-all cursor-pointer flex items-center gap-3 ${
+                                isSelected
+                                  ? 'bg-blue-950/80 border-blue-500 shadow-md ring-1 ring-blue-500/50'
+                                  : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 text-slate-300'
+                              }`}
+                            >
+                              {/* Radio / Select State */}
+                              <div className="shrink-0">
+                                <div
+                                  className={`w-4 h-4 rounded-full border flex items-center justify-center transition-all ${
+                                    isSelected
+                                      ? 'border-blue-500 bg-blue-600'
+                                      : 'border-slate-600 bg-slate-900'
+                                  }`}
+                                >
+                                  {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+                                </div>
+                              </div>
+
+                              {/* Live Product Image */}
+                              <div className="w-12 h-12 rounded-lg border border-slate-700/80 overflow-hidden bg-slate-900 shrink-0 flex items-center justify-center">
+                                {img ? (
+                                  <img
+                                    src={img}
+                                    alt={card.displayName}
+                                    className="w-full h-full object-cover"
+                                    loading="eager"
+                                  />
+                                ) : (
+                                  <HardDrive className="w-5 h-5 text-slate-500" />
+                                )}
+                              </div>
+
+                              {/* Card Details: brand, channel count, model/sku */}
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[11px] font-bold text-white truncate">
+                                    {card.displayName}
+                                  </span>
+                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-blue-900/60 text-blue-300 border border-blue-700/40 shrink-0">
+                                    {card.channel}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
+                                  <span className="font-semibold text-slate-300">{card.brand}</span>
+                                  {card.modelOrSku && (
+                                    <span className="font-mono truncate">
+                                      • {card.modelOrSku}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Live finalCustomerPrice from Firestore */}
+                              <div className="text-right shrink-0">
+                                <div className="text-xs font-black font-mono text-emerald-400">
+                                  ₹{rawPrice.toLocaleString('en-IN')}
+                                </div>
+                                <div className="text-[9px] text-slate-400 font-mono">
+                                  Incl. GST
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     {/* Included Hardware Breakdown */}
                     <div className="p-3 bg-slate-900 rounded-2xl border border-slate-800 space-y-2 text-[11px]">
                       <div className="font-bold text-slate-300 text-xs">Surveillance System Components</div>
 
                       <div className="space-y-1.5 text-slate-300">
                         <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
-                          <span>Proteq HD Camera ({cctvCameraQty} pcs)</span>
-                          <span className="font-mono text-slate-200">₹{calculatedBill.camBase}</span>
+                          <span>{cctvCameraItem?.name?.replace(/\bProteq\b/gi, 'Prama') || 'HD Camera'} ({cctvCameraQty} pcs)</span>
+                          <span className="font-mono text-slate-200">₹{calculatedBill.camBase.toLocaleString('en-IN')}</span>
                         </div>
                         <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
-                          <span>Proteq 4CH Full HD DVR</span>
-                          <span className="font-mono text-slate-200">₹{cctvDvrItem.basePrice ?? cctvDvrItem.price ?? 0}</span>
+                          <span>
+                            {cctvIncludeDvr && cctvDvrItem
+                              ? (cctvDvrItem.name?.replace(/\bProteq\b/gi, 'Prama') || `${currentCameraBrand} DVR`)
+                              : 'Digital Video Recorder (DVR)'}
+                          </span>
+                          <span className={`font-mono ${cctvIncludeDvr ? 'text-slate-200' : 'text-slate-500'}`}>
+                            {cctvIncludeDvr
+                              ? `₹${(cctvDvrItem?.finalCustomerPrice ?? cctvDvrItem?.price ?? calculatedBill.dvrBase ?? 0).toLocaleString('en-IN')}`
+                              : 'Skipped (₹0)'}
+                          </span>
                         </div>
                         <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
                           <span>4-Channel Regulated Power Supply</span>
@@ -3079,9 +3255,9 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                           <span>{cctvCameraQty}x {cctvCameraItem.name}</span>
                           <span className="font-mono">₹{calculatedBill.camBase}</span>
                         </div>
-                        {cctvIncludeDvr && (
+                        {cctvIncludeDvr && cctvDvrItem && (
                           <div className="flex justify-between">
-                            <span>{cctvDvrItem.name}</span>
+                            <span>{cctvDvrItem.name?.replace(/\bProteq\b/gi, 'Prama') || `${currentCameraBrand} DVR`}</span>
                             <span className="font-mono">₹{calculatedBill.dvrBase}</span>
                           </div>
                         )}
