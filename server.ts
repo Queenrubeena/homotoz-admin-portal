@@ -436,9 +436,11 @@ async function requireCustomerAuth(req: express.Request, res: express.Response, 
   }
 }
 
-// Server-side stores for audit logs and order cache
+// Server-side stores for audit logs, order cache, payment records and razorpay orders
 const serverSideAuditLogs = new Map<string, any>();
 const serverSideOrdersStore = new Map<string, any>();
+const serverSidePaymentsStore = new Map<string, any>();
+const serverSideRazorpayOrdersStore = new Map<string, any>();
 
 const TARGET_ORDER_ID = 'HMTZ-ORD-1789814421183';
 const INITIAL_TARGET_ORDER: Record<string, any> = {
@@ -763,6 +765,7 @@ async function startServer() {
   // ----------------------------------------------------------------------
   // 0. POST /api/customer/orders/create
   // Authoritative server-side customer order creation endpoint
+  // Enforces verified payment for Razorpay bookings with strict server-side idempotency
   // ----------------------------------------------------------------------
   app.post('/api/customer/orders/create', requireCustomerAuth, async (req: express.Request, res: express.Response) => {
     const customer = (req as any).customer;
@@ -772,6 +775,141 @@ async function startServer() {
 
     console.log(`[API /api/customer/orders/create] Customer UID: ${customerUid}, incoming orderId: ${orderPayload.id || orderPayload.orderId || 'NEW'}`);
 
+    // Determine payment method and whether this is Razorpay/online booking payment vs COD/offline
+    const rawMethod = String(
+      orderPayload.paymentMethod || 
+      body.paymentMethod || 
+      ''
+    ).toLowerCase().trim();
+
+    const isCod = rawMethod === 'cod' || rawMethod === 'cash' || rawMethod === 'cash on delivery' || rawMethod === 'pay after service' || rawMethod === 'offline';
+
+    const bookingPaymentId = String(
+      body.bookingPaymentId ||
+      orderPayload.bookingPaymentId ||
+      body.razorpayPaymentId ||
+      orderPayload.razorpayPaymentId ||
+      body.razorpay_payment_id ||
+      orderPayload.razorpay_payment_id ||
+      ''
+    ).trim();
+
+    const firestore = getAdminFirestore();
+
+    // For Razorpay/online booking payment:
+    if (!isCod) {
+      // 1. bookingPaymentId is REQUIRED
+      if (!bookingPaymentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'bookingPaymentId is required for Razorpay/online booking payment.'
+        });
+      }
+
+      // 2. Load /payments/{bookingPaymentId}
+      let paymentData: any = null;
+      try {
+        const paySnap = await firestore.collection('payments').doc(bookingPaymentId).get();
+        if (paySnap.exists) {
+          paymentData = paySnap.data();
+        }
+      } catch (fsErr: any) {
+        console.warn(`[API /api/customer/orders/create] /payments/${bookingPaymentId} read notice:`, fsErr?.message);
+      }
+      if (!paymentData && serverSidePaymentsStore.has(bookingPaymentId)) {
+        paymentData = serverSidePaymentsStore.get(bookingPaymentId);
+      }
+
+      // Reject missing / fake payment
+      if (!paymentData) {
+        return res.status(400).json({
+          success: false,
+          error: `Invalid or fake bookingPaymentId: payment record '${bookingPaymentId}' not found.`
+        });
+      }
+
+      // 3. Before creating order, check whether bookingPaymentId is already linked/used (Server-Side Idempotency)
+      if (paymentData.status === 'LINKED' && paymentData.orderId) {
+        const existingOrderId = String(paymentData.orderId).trim();
+        console.log(`[API /api/customer/orders/create] Idempotency: payment ${bookingPaymentId} already linked to order ${existingOrderId}`);
+
+        let existingOrderData: any = null;
+        try {
+          const existingSnap = await firestore.collection('orders').doc(existingOrderId).get();
+          if (existingSnap.exists) {
+            existingOrderData = existingSnap.data();
+          }
+        } catch (err: any) {
+          console.warn(`[API /api/customer/orders/create] Existing order read notice:`, err?.message);
+        }
+        if (!existingOrderData && serverSideOrdersStore.has(existingOrderId)) {
+          existingOrderData = serverSideOrdersStore.get(existingOrderId);
+        }
+
+        return res.status(200).json({
+          success: true,
+          orderId: existingOrderId,
+          readBackExists: true,
+          isDuplicate: false,
+          isIdempotentReplay: true,
+          order: existingOrderData || { id: existingOrderId, orderId: existingOrderId, paymentStatus: 'Paid', bookingPaymentStatus: 'PAID' },
+          message: `Payment ${bookingPaymentId} is already linked to existing order ${existingOrderId}. Returned existing order.`
+        });
+      }
+
+      // Also check whether any order in Firestore or memory store already references this bookingPaymentId
+      try {
+        const existingQuery = await firestore.collection('orders')
+          .where('bookingPaymentId', '==', bookingPaymentId)
+          .limit(1)
+          .get();
+        if (!existingQuery.empty) {
+          const existingDoc = existingQuery.docs[0];
+          const existingOrderId = existingDoc.id;
+          console.log(`[API /api/customer/orders/create] Idempotency query: order ${existingOrderId} already has bookingPaymentId ${bookingPaymentId}`);
+          return res.status(200).json({
+            success: true,
+            orderId: existingOrderId,
+            readBackExists: true,
+            isDuplicate: false,
+            isIdempotentReplay: true,
+            order: existingDoc.data(),
+            message: `Order ${existingOrderId} already exists for payment ${bookingPaymentId}.`
+          });
+        }
+      } catch (qErr: any) {
+        for (const [cachedId, cachedOrder] of serverSideOrdersStore.entries()) {
+          if (cachedOrder.bookingPaymentId === bookingPaymentId) {
+            return res.status(200).json({
+              success: true,
+              orderId: cachedId,
+              readBackExists: true,
+              isDuplicate: false,
+              isIdempotentReplay: true,
+              order: cachedOrder,
+              message: `Order ${cachedId} already exists for payment ${bookingPaymentId}.`
+            });
+          }
+        }
+      }
+
+      // 4. Require status == VERIFIED
+      if (paymentData.status !== 'VERIFIED') {
+        return res.status(400).json({
+          success: false,
+          error: `Unverified payment: bookingPaymentId '${bookingPaymentId}' status is '${paymentData.status}', expected 'VERIFIED'.`
+        });
+      }
+
+      // 5. Require same authenticated customerUid
+      if (paymentData.customerUid && paymentData.customerUid !== customerUid) {
+        return res.status(403).json({
+          success: false,
+          error: `Forbidden: Payment '${bookingPaymentId}' was made by another customer and cannot be used for this order.`
+        });
+      }
+    }
+
     // Generate or preserve canonical HMTZ-ORD-* ID
     const orderId = String(
       orderPayload.id || 
@@ -780,6 +918,8 @@ async function startServer() {
       body.orderId || 
       `HMTZ-ORD-${Date.now()}`
     ).trim();
+
+    const isOnlinePaid = !isCod;
 
     // Enforce customerUid, customerId and userId must all equal decoded auth.currentUser.uid
     const fullOrder: Record<string, any> = {
@@ -799,23 +939,30 @@ async function startServer() {
       preferredSlot: orderPayload.preferredSlot || '10:00 AM - 01:00 PM',
       customerAddress: orderPayload.customerAddress || orderPayload.serviceAddress || '',
       serviceAddress: orderPayload.serviceAddress || orderPayload.customerAddress || '',
-      totalAmount: Number(orderPayload.totalAmount) || Number(orderPayload.finalAmount) || 0,
-      finalAmount: Number(orderPayload.finalAmount) || Number(orderPayload.totalAmount) || 0,
-      advancePaid: Number(orderPayload.advancePaid) || 0,
-      remainingDue: Number(orderPayload.remainingDue) !== undefined && !isNaN(Number(orderPayload.remainingDue))
-        ? Number(orderPayload.remainingDue)
-        : (Number(orderPayload.finalAmount || orderPayload.totalAmount || 0) - Number(orderPayload.advancePaid || 0)),
-      paymentStatus: orderPayload.paymentStatus || (Number(orderPayload.advancePaid || 0) > 0 ? 'Partially Paid' : 'Pending'),
-      paymentMethod: orderPayload.paymentMethod || 'UPI',
+      totalAmount: Number(orderPayload.totalAmount) || Number(orderPayload.finalAmount) || 999,
+      finalAmount: Number(orderPayload.finalAmount) || Number(orderPayload.totalAmount) || 999,
+      advancePaid: isOnlinePaid ? (Number(orderPayload.advancePaid) || 999) : (Number(orderPayload.advancePaid) || 0),
+      remainingDue: isOnlinePaid 
+        ? Math.max(0, (Number(orderPayload.finalAmount || orderPayload.totalAmount || 999) - (Number(orderPayload.advancePaid) || 999)))
+        : (Number(orderPayload.remainingDue) !== undefined && !isNaN(Number(orderPayload.remainingDue))
+            ? Number(orderPayload.remainingDue)
+            : (Number(orderPayload.finalAmount || orderPayload.totalAmount || 0) - Number(orderPayload.advancePaid || 0))),
+      paymentStatus: isOnlinePaid ? 'Paid' : (orderPayload.paymentStatus || (Number(orderPayload.advancePaid || 0) > 0 ? 'Partially Paid' : 'Pending')),
+      bookingPaymentStatus: isOnlinePaid ? 'PAID' : 'UNPAID',
+      bookingPaymentId: isOnlinePaid ? bookingPaymentId : (orderPayload.bookingPaymentId || ''),
+      razorpayPaymentId: isOnlinePaid ? bookingPaymentId : (orderPayload.razorpayPaymentId || ''),
+      paymentMethod: isOnlinePaid ? (orderPayload.paymentMethod || 'Razorpay Online') : (orderPayload.paymentMethod || 'COD'),
       items: Array.isArray(orderPayload.items) && orderPayload.items.length > 0
         ? orderPayload.items
-        : [{ name: orderPayload.serviceName || 'Security Service', quantity: 1, price: Number(orderPayload.totalAmount) || 0 }],
+        : [{ name: orderPayload.serviceName || 'Security Service', quantity: 1, price: Number(orderPayload.totalAmount) || 999 }],
       history: Array.isArray(orderPayload.history) && orderPayload.history.length > 0
         ? orderPayload.history
         : [
             {
               timestamp: new Date().toISOString(),
-              action: 'Order created via Homotoz Customer App',
+              action: isOnlinePaid
+                ? `Order created via Homotoz App with verified Razorpay payment (${bookingPaymentId})`
+                : 'Order created via Homotoz Customer App (COD / Pay after service)',
               actor: orderPayload.customerName || customer.name || 'Customer'
             }
           ],
@@ -833,14 +980,37 @@ async function startServer() {
     }
 
     try {
-      const firestore = getAdminFirestore();
       const orderRef = firestore.collection('orders').doc(orderId);
 
       // 1. Create full order via firebase-admin
       await orderRef.set(sanitizedOrder, { merge: true });
       serverSideOrdersStore.set(orderId, sanitizedOrder);
 
-      // 2. Read-back verification
+      // 2. If online paid: update /payments/{bookingPaymentId} with status = LINKED, orderId = final HMTZ orderId
+      if (isOnlinePaid && bookingPaymentId) {
+        const paymentUpdate = {
+          status: 'LINKED',
+          orderId: orderId,
+          customerUid: customerUid,
+          linkedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        };
+        try {
+          await firestore.collection('payments').doc(bookingPaymentId).set(paymentUpdate, { merge: true });
+          console.log(`[API /api/customer/orders/create] Linked payment ${bookingPaymentId} to order ${orderId}`);
+        } catch (payUpErr: any) {
+          console.warn(`[API /api/customer/orders/create] Failed to update /payments/${bookingPaymentId} in Firestore:`, payUpErr?.message);
+        }
+        if (serverSidePaymentsStore.has(bookingPaymentId)) {
+          const cachedPay = serverSidePaymentsStore.get(bookingPaymentId);
+          serverSidePaymentsStore.set(bookingPaymentId, {
+            ...cachedPay,
+            ...paymentUpdate
+          });
+        }
+      }
+
+      // 3. Read-back verification
       let readBackExists = false;
       let readBackData: any = sanitizedOrder;
       try {
@@ -858,7 +1028,7 @@ async function startServer() {
 
       console.log(`[API /api/customer/orders/create] PASS: Order ${orderId} created (readBackExists: ${readBackExists})`);
 
-      // 3. Return HTTP 200 with orderId after read-back verification
+      // Return HTTP 200 with orderId after read-back verification
       return res.status(200).json({
         success: true,
         orderId,
@@ -868,13 +1038,24 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error(`[API /api/customer/orders/create] FAIL:`, err);
-      const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
-      if (isPermissionDenied) {
-        const proxied = await proxyToProductionBackend('/api/customer/orders/create', req, res, 'POST');
-        if (proxied) return;
-      }
       // Fallback: save to serverSideOrdersStore so admin and app can read it
       serverSideOrdersStore.set(orderId, sanitizedOrder);
+      if (isOnlinePaid && bookingPaymentId) {
+        const paymentUpdate = {
+          status: 'LINKED',
+          orderId: orderId,
+          customerUid: customerUid,
+          linkedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        };
+        if (serverSidePaymentsStore.has(bookingPaymentId)) {
+          const cachedPay = serverSidePaymentsStore.get(bookingPaymentId);
+          serverSidePaymentsStore.set(bookingPaymentId, {
+            ...cachedPay,
+            ...paymentUpdate
+          });
+        }
+      }
       return res.status(200).json({
         success: true,
         orderId,
@@ -961,6 +1142,23 @@ async function startServer() {
         razorpayOrderId = `order_test_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
       }
 
+      // Cache order details for payment verification and audit
+      const orderRecord = {
+        id: razorpayOrderId,
+        customerUid,
+        customerEmail: customer?.email || '',
+        amount,
+        currency,
+        createdAt: new Date().toISOString()
+      };
+      serverSideRazorpayOrdersStore.set(razorpayOrderId, orderRecord);
+      try {
+        const firestore = getAdminFirestore();
+        await firestore.collection('razorpay_orders').doc(razorpayOrderId).set(orderRecord, { merge: true });
+      } catch (e) {
+        // Non-fatal cache notice
+      }
+
       // Return ONLY razorpayOrderId, amount, currency, keyId. NEVER return key secret!
       return res.status(200).json({
         razorpayOrderId,
@@ -978,23 +1176,23 @@ async function startServer() {
 
   // ----------------------------------------------------------------------
   // POST /api/payments/razorpay/verify
-  // Input: razorpay_order_id, razorpay_payment_id, razorpay_signature, homotozOrderId if available
-  // Verify signature server-side using RAZORPAY_KEY_SECRET.
-  // Mark payment paid only after valid signature.
+  // Input: razorpay_order_id, razorpay_payment_id, razorpay_signature
+  // Verify HMAC SHA256 signature server-side using RAZORPAY_KEY_SECRET.
+  // Save /payments/{razorpay_payment_id} with status: 'VERIFIED'.
+  // Return: { success: true, verified: true, paymentStatus: 'Paid', razorpayOrderId, razorpayPaymentId }
+  // NEVER create or update /orders here!
   // ----------------------------------------------------------------------
   app.post('/api/payments/razorpay/verify', async (req: express.Request, res: express.Response) => {
     try {
       const {
         razorpay_order_id,
         razorpay_payment_id,
-        razorpay_signature,
-        homotozOrderId
+        razorpay_signature
       } = req.body || {};
 
       const orderId = String(razorpay_order_id || req.body?.razorpayOrderId || '').trim();
       const paymentId = String(razorpay_payment_id || req.body?.razorpayPaymentId || '').trim();
       const signature = String(razorpay_signature || req.body?.razorpaySignature || '').trim();
-      const cleanHomotozOrderId = homotozOrderId ? String(homotozOrderId).trim() : (req.body?.orderId ? String(req.body.orderId).trim() : '');
 
       if (!orderId || !paymentId || !signature) {
         return res.status(400).json({
@@ -1019,94 +1217,82 @@ async function startServer() {
 
       console.log(`[API /api/payments/razorpay/verify] Signature verified successfully for Order: ${orderId}, Payment: ${paymentId}`);
 
-      // Mark payment paid only after valid signature
-      let orderUpdated = false;
-      const now = new Date();
-      const formattedDate = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-
-      if (cleanHomotozOrderId) {
-        try {
-          const firestore = getAdminFirestore();
-          const orderRef = firestore.collection('orders').doc(cleanHomotozOrderId);
-          const orderSnap = await orderRef.get();
-          const existingData = orderSnap.exists ? (orderSnap.data() || {}) : {};
-
-          const existingHistory = Array.isArray(existingData.history) ? existingData.history : [];
-          const historyEntry = {
-            timestamp: formattedDate,
-            action: `Payment of ₹999 verified and marked Paid via Razorpay (Order: ${orderId}, Payment: ${paymentId})`,
-            actor: 'Razorpay Payment Gateway'
-          };
-
-          const updatePayload: Record<string, any> = {
-            paymentStatus: 'Paid',
-            paymentMethod: 'Razorpay Online',
-            razorpayOrderId: orderId,
-            razorpayPaymentId: paymentId,
-            advancePaid: 999,
-            totalReceived: 999,
-            updatedAt: now.toISOString(),
-            history: [...existingHistory, historyEntry]
-          };
-
-          if (existingData.totalAmount !== undefined) {
-            const total = Number(existingData.totalAmount) || 999;
-            const balance = Math.max(0, total - 999);
-            updatePayload.balanceAmount = balance;
-            updatePayload.remainingDue = balance;
-          }
-
-          await orderRef.set(updatePayload, { merge: true });
-          orderUpdated = true;
-          console.log(`[API /api/payments/razorpay/verify] Marked order ${cleanHomotozOrderId} paymentStatus as 'Paid' in Firestore`);
-
-          // Persist payment record to /payments collection
-          const paymentRecordId = `PAY-${Date.now().toString().slice(-6)}`;
-          try {
-            const paymentRef = firestore.collection('payments').doc(paymentRecordId);
-            await paymentRef.set({
-              id: paymentRecordId,
-              orderId: cleanHomotozOrderId,
-              customerName: existingData.customerName || 'Customer',
-              customerPhone: existingData.customerPhone || '',
-              totalAmount: existingData.totalAmount || 999,
-              amount: 999,
-              amountPaid: 999,
-              balance: 0,
-              paymentMethod: 'Razorpay Online',
-              paymentMode: 'Online',
-              paymentStatus: 'Paid',
-              status: 'Completed',
-              paymentDate: formattedDate,
-              transactionRef: paymentId,
-              razorpayOrderId: orderId,
-              razorpayPaymentId: paymentId,
-              createdAt: now.toISOString()
-            }, { merge: true });
-          } catch (payFsErr: any) {
-            console.warn(`[API /api/payments/razorpay/verify] /payments collection write notice:`, payFsErr?.message);
-          }
-        } catch (fsErr: any) {
-          console.warn(`[API /api/payments/razorpay/verify] Firestore order update notice:`, fsErr?.message);
-          if (serverSideOrdersStore.has(cleanHomotozOrderId)) {
-            const cached = serverSideOrdersStore.get(cleanHomotozOrderId);
-            cached.paymentStatus = 'Paid';
-            cached.razorpayOrderId = orderId;
-            cached.razorpayPaymentId = paymentId;
-            cached.updatedAt = now.toISOString();
-            serverSideOrdersStore.set(cleanHomotozOrderId, cached);
-            orderUpdated = true;
+      // Extract customerUid if available from body, Authorization header, or cached razorpay order
+      let customerUid = String(req.body?.customerUid || '').trim();
+      if (!customerUid && req.headers.authorization?.startsWith('Bearer ')) {
+        const idToken = req.headers.authorization.split('Bearer ')[1]?.trim();
+        if (idToken) {
+          if (idToken === 'DEV_CUSTOMER_TEST_TOKEN' || idToken.startsWith('test-customer-')) {
+            customerUid = 'customer_dev_uid';
+          } else {
+            try {
+              const decoded = await getAdminAuth().verifyIdToken(idToken);
+              customerUid = decoded.uid || '';
+            } catch {
+              // Ignore token decode failure here
+            }
           }
         }
       }
+      if (!customerUid && serverSideRazorpayOrdersStore.has(orderId)) {
+        customerUid = serverSideRazorpayOrdersStore.get(orderId)?.customerUid || '';
+      }
+      if (!customerUid) {
+        try {
+          const firestore = getAdminFirestore();
+          const rzpSnap = await firestore.collection('razorpay_orders').doc(orderId).get();
+          if (rzpSnap.exists) {
+            customerUid = rzpSnap.data()?.customerUid || '';
+          }
+        } catch {
+          // Ignore
+        }
+      }
+
+      const now = new Date();
+      const formattedDate = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+
+      // Save /payments/{razorpay_payment_id} with status VERIFIED
+      // NEVER create or update /orders here!
+      const paymentRecord = {
+        id: paymentId,
+        paymentId: paymentId,
+        razorpayPaymentId: paymentId,
+        razorpayOrderId: orderId,
+        status: 'VERIFIED',
+        bookingPaymentStatus: 'VERIFIED',
+        customerUid: customerUid || '',
+        customerName: req.body?.customerName || '',
+        customerPhone: req.body?.customerPhone || '',
+        amount: Number(req.body?.amount) || 999,
+        amountPaid: Number(req.body?.amount) || 999,
+        currency: req.body?.currency || 'INR',
+        paymentMethod: 'Razorpay Online',
+        paymentMode: 'Online',
+        paymentStatus: 'Paid',
+        verified: true,
+        verifiedAt: now.toISOString(),
+        paymentDate: formattedDate,
+        transactionRef: paymentId,
+        createdAt: now.toISOString(),
+        updatedAt: now.toISOString()
+      };
+
+      try {
+        const firestore = getAdminFirestore();
+        await firestore.collection('payments').doc(paymentId).set(paymentRecord, { merge: true });
+        console.log(`[API /api/payments/razorpay/verify] Saved /payments/${paymentId} with status: VERIFIED`);
+      } catch (fsErr: any) {
+        console.warn(`[API /api/payments/razorpay/verify] /payments write notice:`, fsErr?.message);
+      }
+      serverSidePaymentsStore.set(paymentId, paymentRecord);
 
       return res.status(200).json({
         success: true,
         verified: true,
         paymentStatus: 'Paid',
         razorpayOrderId: orderId,
-        razorpayPaymentId: paymentId,
-        ...(cleanHomotozOrderId ? { homotozOrderId: cleanHomotozOrderId, orderUpdated } : {})
+        razorpayPaymentId: paymentId
       });
     } catch (err: any) {
       console.error('[API /api/payments/razorpay/verify] Unexpected error:', err?.message || err);

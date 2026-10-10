@@ -80,8 +80,21 @@ async function runTests() {
   serverProcess.stdout.on('data', (d) => process.stdout.write(`[Server] ${d}`));
   serverProcess.stderr.on('data', (d) => process.stderr.write(`[Server err] ${d}`));
 
-  // Wait 2.5s for server startup
-  await new Promise((resolve) => setTimeout(resolve, 2500));
+  // Wait for server startup with retry probe
+  let serverReady = false;
+  for (let i = 0; i < 20; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    try {
+      const probeRes = await makeRequest({ method: 'GET', path: '/api/health' });
+      if (probeRes.statusCode === 200) {
+        serverReady = true;
+        break;
+      }
+    } catch {}
+  }
+  if (!serverReady) {
+    console.warn('Warning: Health check did not return 200 before test timeout, proceeding...');
+  }
 
   let passed = 0;
   let failed = 0;
@@ -197,7 +210,85 @@ async function runTests() {
     assert(validVerifyRes.body?.paymentStatus === 'Paid', "verify marks paymentStatus: 'Paid'");
     assert(validVerifyRes.body?.razorpayOrderId === createData.razorpayOrderId, 'verify echoes razorpayOrderId');
     assert(validVerifyRes.body?.razorpayPaymentId === testPaymentId, 'verify echoes razorpayPaymentId');
+    assert(!validVerifyRes.body?.orderUpdated, 'verify endpoint does NOT update /orders');
     assert(!validVerifyRes.rawBody.includes(TEST_KEY_SECRET), 'verify response NEVER leaks secret');
+
+    // ---------------------------------------------------------------
+    // 5. POST /api/customer/orders/create Razorpay safety checks
+    // ---------------------------------------------------------------
+    console.log('\n--- 5. Testing order creation with Razorpay safety enforcement ---');
+
+    // 5a. Missing bookingPaymentId for Razorpay order -> rejected (400)
+    const missingPayRes = await makeRequest({
+      method: 'POST',
+      path: '/api/customer/orders/create',
+      headers: { Authorization: 'Bearer DEV_CUSTOMER_TEST_TOKEN' },
+      body: {
+        paymentMethod: 'Razorpay Online',
+        serviceName: 'Smart Video Doorbell'
+      }
+    });
+    assert(missingPayRes.statusCode === 400, `missing bookingPaymentId rejected with 400 (got ${missingPayRes.statusCode})`);
+
+    // 5b. Fake bookingPaymentId -> rejected (400)
+    const fakePayRes = await makeRequest({
+      method: 'POST',
+      path: '/api/customer/orders/create',
+      headers: { Authorization: 'Bearer DEV_CUSTOMER_TEST_TOKEN' },
+      body: {
+        paymentMethod: 'Razorpay Online',
+        bookingPaymentId: 'pay_fake_nonexistent_999999',
+        serviceName: 'Smart Video Doorbell'
+      }
+    });
+    assert(fakePayRes.statusCode === 400, `fake bookingPaymentId rejected with 400 (got ${fakePayRes.statusCode})`);
+
+    // 5c. Valid VERIFIED bookingPaymentId -> order created once (200)
+    const validOrderRes1 = await makeRequest({
+      method: 'POST',
+      path: '/api/customer/orders/create',
+      headers: { Authorization: 'Bearer DEV_CUSTOMER_TEST_TOKEN' },
+      body: {
+        paymentMethod: 'Razorpay Online',
+        bookingPaymentId: testPaymentId,
+        serviceName: 'Smart Video Doorbell',
+        totalAmount: 999
+      }
+    });
+    assert(validOrderRes1.statusCode === 200, `valid VERIFIED payment creates order 200 OK (got ${validOrderRes1.statusCode})`);
+    const createdOrderId = validOrderRes1.body?.orderId;
+    assert(typeof createdOrderId === 'string' && createdOrderId.length > 0, `returned created orderId: ${createdOrderId}`);
+    assert(validOrderRes1.body?.order?.paymentStatus === 'Paid', "order marked paymentStatus 'Paid'");
+    assert(validOrderRes1.body?.order?.bookingPaymentStatus === 'PAID', "order marked bookingPaymentStatus 'PAID'");
+
+    // 5d. Same bookingPaymentId second request -> returns same existing order, no duplicate!
+    const validOrderRes2 = await makeRequest({
+      method: 'POST',
+      path: '/api/customer/orders/create',
+      headers: { Authorization: 'Bearer DEV_CUSTOMER_TEST_TOKEN' },
+      body: {
+        paymentMethod: 'Razorpay Online',
+        bookingPaymentId: testPaymentId,
+        serviceName: 'Smart Video Doorbell Duplicate Attempt',
+        totalAmount: 999
+      }
+    });
+    assert(validOrderRes2.statusCode === 200, `second request with same paymentId returns 200 OK (got ${validOrderRes2.statusCode})`);
+    assert(validOrderRes2.body?.orderId === createdOrderId, `idempotent replay returns same orderId (${validOrderRes2.body?.orderId} === ${createdOrderId})`);
+
+    // 5e. COD order without bookingPaymentId -> succeeds without error
+    const codOrderRes = await makeRequest({
+      method: 'POST',
+      path: '/api/customer/orders/create',
+      headers: { Authorization: 'Bearer DEV_CUSTOMER_TEST_TOKEN' },
+      body: {
+        paymentMethod: 'COD',
+        serviceName: 'Standard CCTV Installation',
+        totalAmount: 5000
+      }
+    });
+    assert(codOrderRes.statusCode === 200, `COD order without bookingPaymentId succeeds (got ${codOrderRes.statusCode})`);
+    assert(codOrderRes.body?.order?.bookingPaymentStatus === 'UNPAID', "COD order bookingPaymentStatus is 'UNPAID'");
 
     console.log('\n========================================================');
     console.log(`TEST SUMMARY: ${passed} PASSED, ${failed} FAILED`);
