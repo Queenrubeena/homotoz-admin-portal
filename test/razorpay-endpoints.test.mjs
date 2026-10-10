@@ -290,6 +290,21 @@ async function runTests() {
     assert(codOrderRes.statusCode === 200, `COD order without bookingPaymentId succeeds (got ${codOrderRes.statusCode})`);
     assert(codOrderRes.body?.order?.bookingPaymentStatus === 'UNPAID', "COD order bookingPaymentStatus is 'UNPAID'");
 
+    // 5f. Customer UID mismatch -> rejected (403)
+    const mismatchUidRes = await makeRequest({
+      method: 'POST',
+      path: '/api/customer/orders/create',
+      headers: { Authorization: 'Bearer DEV_CUSTOMER_TEST_TOKEN' },
+      body: {
+        paymentMethod: 'Razorpay Online',
+        customerUid: 'other_customer_9999',
+        bookingPaymentId: testPaymentId,
+        serviceName: 'Smart Video Doorbell Spoofed Attempt',
+        totalAmount: 999
+      }
+    });
+    assert(mismatchUidRes.statusCode === 403, `customerUid mismatch rejected with 403 (got ${mismatchUidRes.statusCode})`);
+
     console.log('\n========================================================');
     console.log(`TEST SUMMARY: ${passed} PASSED, ${failed} FAILED`);
     console.log('========================================================');

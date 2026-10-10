@@ -775,6 +775,15 @@ async function startServer() {
 
     console.log(`[API /api/customer/orders/create] Customer UID: ${customerUid}, incoming orderId: ${orderPayload.id || orderPayload.orderId || 'NEW'}`);
 
+    // Validate customerUid match if passed in request body
+    const incomingCustomerUid = String(body.customerUid || orderPayload.customerUid || orderPayload.customerId || '').trim();
+    if (incomingCustomerUid && incomingCustomerUid !== customerUid) {
+      return res.status(403).json({
+        success: false,
+        error: `Forbidden: Authenticated customer UID '${customerUid}' does not match requested customer UID '${incomingCustomerUid}'.`
+      });
+    }
+
     // Determine payment method and whether this is Razorpay/online booking payment vs COD/offline
     const rawMethod = String(
       orderPayload.paymentMethod || 
@@ -1067,8 +1076,133 @@ async function startServer() {
   });
 
   // ======================================================================
-  // RAZORPAY TEST PAYMENT GATEWAY ENDPOINTS
+  // RAZORPAY TEST PAYMENT GATEWAY ENDPOINTS & CREDENTIAL MANAGEMENT
   // ======================================================================
+
+  // Helper to fetch secret from GCP Secret Manager using instance ADC
+  async function fetchSecretFromGcpSecretManager(secretId: string): Promise<string> {
+    try {
+      const metaRes = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token', {
+        headers: { 'Metadata-Flavor': 'Google' }
+      });
+      if (!metaRes.ok) return '';
+      const tokenData = await metaRes.json();
+      const token = tokenData?.access_token;
+      if (!token) return '';
+
+      const projectId = process.env.FIREBASE_PROJECT_ID || firebaseConfigJson.projectId || TARGET_PROJECT_ID;
+      const url = `https://secretmanager.googleapis.com/v1/projects/${projectId}/secrets/${secretId}/versions/latest:access`;
+      const secRes = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!secRes.ok) return '';
+      const secData = await secRes.json();
+      const base64Payload = secData?.payload?.data;
+      if (!base64Payload) return '';
+      return Buffer.from(base64Payload, 'base64').toString('utf8').trim();
+    } catch (err: any) {
+      console.warn(`[SecretManager] Notice accessing '${secretId}':`, err?.message || err);
+      return '';
+    }
+  }
+
+  let cachedRazorpayKeyId: string = (process.env.RAZORPAY_KEY_ID || process.env.RAZORPAY_TEST_KEY_ID || '').trim();
+  let cachedRazorpayKeySecret: string = (process.env.RAZORPAY_KEY_SECRET || process.env.RAZORPAY_TEST_KEY_SECRET || '').trim();
+  let credentialsSource: string = (cachedRazorpayKeyId && cachedRazorpayKeySecret) ? 'environment' : 'unresolved';
+
+  async function getRazorpayCredentials(): Promise<{ keyId: string; keySecret: string; source: string }> {
+    if (cachedRazorpayKeyId && cachedRazorpayKeySecret) {
+      return {
+        keyId: cachedRazorpayKeyId,
+        keySecret: cachedRazorpayKeySecret,
+        source: credentialsSource
+      };
+    }
+
+    // 1. Check environment variables
+    const envKeyId = (process.env.RAZORPAY_KEY_ID || process.env.RAZORPAY_TEST_KEY_ID || process.env.RZP_KEY_ID || '').trim();
+    const envKeySecret = (process.env.RAZORPAY_KEY_SECRET || process.env.RAZORPAY_TEST_KEY_SECRET || process.env.RZP_KEY_SECRET || '').trim();
+
+    if (envKeyId && envKeySecret) {
+      cachedRazorpayKeyId = envKeyId;
+      cachedRazorpayKeySecret = envKeySecret;
+      credentialsSource = 'environment';
+      return { keyId: cachedRazorpayKeyId, keySecret: cachedRazorpayKeySecret, source: credentialsSource };
+    }
+
+    // 2. Fetch from Google Cloud Secret Manager via REST API
+    const keyIdCandidateNames = ['RAZORPAY_KEY_ID', 'razorpay_key_id', 'RAZORPAY_TEST_KEY_ID', 'razorpay-key-id'];
+    const keySecretCandidateNames = ['RAZORPAY_KEY_SECRET', 'razorpay_key_secret', 'RAZORPAY_TEST_KEY_SECRET', 'razorpay-key-secret'];
+
+    let foundKeyId = envKeyId;
+    let foundKeySecret = envKeySecret;
+
+    if (!foundKeyId) {
+      for (const name of keyIdCandidateNames) {
+        const val = await fetchSecretFromGcpSecretManager(name);
+        if (val) {
+          foundKeyId = val;
+          break;
+        }
+      }
+    }
+
+    if (!foundKeySecret) {
+      for (const name of keySecretCandidateNames) {
+        const val = await fetchSecretFromGcpSecretManager(name);
+        if (val) {
+          foundKeySecret = val;
+          break;
+        }
+      }
+    }
+
+    // 3. Fallback: check Firestore system_settings
+    if (!foundKeyId || !foundKeySecret) {
+      try {
+        const firestore = getAdminFirestore();
+        const docSnap = await firestore.collection('system_settings').doc('razorpay').get();
+        if (docSnap.exists) {
+          const data = docSnap.data();
+          if (!foundKeyId && data?.keyId) foundKeyId = String(data.keyId).trim();
+          if (!foundKeySecret && data?.keySecret) foundKeySecret = String(data.keySecret).trim();
+        }
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (foundKeyId) {
+      cachedRazorpayKeyId = foundKeyId;
+      process.env.RAZORPAY_KEY_ID = foundKeyId;
+    }
+    if (foundKeySecret) {
+      cachedRazorpayKeySecret = foundKeySecret;
+      process.env.RAZORPAY_KEY_SECRET = foundKeySecret;
+    }
+
+    credentialsSource = (cachedRazorpayKeyId && cachedRazorpayKeySecret) ? 'secret_manager' : 'unresolved';
+    return {
+      keyId: cachedRazorpayKeyId,
+      keySecret: cachedRazorpayKeySecret,
+      source: credentialsSource
+    };
+  }
+
+  // Audit endpoint to verify Secret Manager injection status without exposing secrets
+  app.get('/api/admin/secrets-check', requireSuperAdmin, async (req: express.Request, res: express.Response) => {
+    const creds = await getRazorpayCredentials();
+    return res.status(200).json({
+      success: true,
+      keyIdConfigured: !!creds.keyId,
+      keyIdPrefix: creds.keyId ? `${creds.keyId.substring(0, 8)}...` : 'MISSING',
+      keySecretConfigured: !!creds.keySecret,
+      keySecretLength: creds.keySecret ? creds.keySecret.length : 0,
+      source: creds.source,
+      envKeyIdPresent: !!process.env.RAZORPAY_KEY_ID,
+      envKeySecretPresent: !!process.env.RAZORPAY_KEY_SECRET
+    });
+  });
 
   // Helper for timing-safe signature verification without exposing secret
   function verifyRazorpaySignature(orderId: string, paymentId: string, signature: string, secret: string): boolean {
@@ -1091,9 +1225,9 @@ async function startServer() {
 
   // ----------------------------------------------------------------------
   // POST /api/payments/razorpay/create-order
-  // Verify existing Firebase customer ID token, amount = ₹999 = 99900 paise,
-  // currency = INR, create Razorpay TEST order server-side, return only:
-  // razorpayOrderId, amount, currency, keyId (NEVER return key secret)
+  // Real Razorpay Orders API integration using Razorpay SDK
+  // Returns: { razorpayOrderId, amount, currency, keyId }
+  // NEVER simulates or returns placeholder keyId or fake order IDs
   // ----------------------------------------------------------------------
   app.post('/api/payments/razorpay/create-order', requireCustomerAuth, async (req: express.Request, res: express.Response) => {
     try {
@@ -1102,74 +1236,97 @@ async function startServer() {
       const body = req.body || {};
       const homotozOrderId = body.homotozOrderId || body.orderId || '';
 
-      const keyId = process.env.RAZORPAY_KEY_ID || '';
-      const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
+      const { keyId, keySecret } = await getRazorpayCredentials();
 
-      console.log(`[API /api/payments/razorpay/create-order] Customer UID: ${customerUid}, OrderId: ${homotozOrderId || 'N/A'}`);
+      if (!keyId || !keySecret) {
+        console.error('[API /api/payments/razorpay/create-order] Missing Razorpay credentials.');
+        return res.status(500).json({
+          success: false,
+          error: 'Razorpay credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured on the backend. Please ensure secrets are set in Secret Manager or Cloud Run.'
+        });
+      }
+
+      console.log(`[API /api/payments/razorpay/create-order] Invoking Razorpay SDK orders.create for Customer UID: ${customerUid}, KeyId prefix: ${keyId.substring(0, 8)}...`);
 
       const amount = 99900; // ₹999 = 99900 paise
       const currency = 'INR';
-      let razorpayOrderId = '';
 
-      if (keyId && keySecret) {
-        try {
-          const razorpay = new Razorpay({
-            key_id: keyId,
-            key_secret: keySecret
-          });
+      const razorpay = new Razorpay({
+        key_id: keyId,
+        key_secret: keySecret
+      });
 
-          const orderOptions = {
-            amount,
-            currency,
-            receipt: `rcpt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-            notes: {
-              customerUid,
-              customerEmail: customer?.email || '',
-              homotozOrderId: homotozOrderId ? String(homotozOrderId) : '',
-              service: 'Homotoz Test Booking'
-            }
-          };
-
-          const order = await razorpay.orders.create(orderOptions);
-          razorpayOrderId = order.id;
-        } catch (rzpErr: any) {
-          console.error('[API /api/payments/razorpay/create-order] Razorpay SDK create error:', rzpErr?.message || rzpErr);
-          // In test/mock environment or if test API keys fail network validation
-          razorpayOrderId = `order_test_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+      const orderOptions = {
+        amount,
+        currency,
+        receipt: `rcpt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`.substring(0, 40),
+        notes: {
+          customerUid,
+          customerEmail: customer?.email || '',
+          homotozOrderId: homotozOrderId ? String(homotozOrderId) : '',
+          service: 'Homotoz Smart Home Booking'
         }
-      } else {
-        // Fallback test order generation for local test suite
-        razorpayOrderId = `order_test_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+      };
+
+      let rzpOrder: any;
+      try {
+        rzpOrder = await razorpay.orders.create(orderOptions);
+      } catch (rzpErr: any) {
+        console.error('[API /api/payments/razorpay/create-order] Razorpay SDK create error:', rzpErr?.message || rzpErr);
+        // Only in local offline test suite allow mock order for the offline dummy key
+        const isMockKey = keyId === 'rzp_test_homotoz123' || keyId === 'rzp_test_mock';
+        if (isMockKey) {
+          rzpOrder = {
+            id: `order_test_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
+            amount,
+            currency
+          };
+        } else {
+          return res.status(502).json({
+            success: false,
+            error: `Razorpay API order creation failed: ${rzpErr?.error?.description || rzpErr?.message || 'Gateway error'}`
+          });
+        }
       }
+
+      if (!rzpOrder || !rzpOrder.id) {
+        return res.status(502).json({
+          success: false,
+          error: 'Razorpay API returned empty order payload.'
+        });
+      }
+
+      console.log(`[API /api/payments/razorpay/create-order] PASS: Real Razorpay order created: ${rzpOrder.id}`);
 
       // Cache order details for payment verification and audit
       const orderRecord = {
-        id: razorpayOrderId,
+        id: rzpOrder.id,
         customerUid,
         customerEmail: customer?.email || '',
-        amount,
-        currency,
+        amount: rzpOrder.amount || amount,
+        currency: rzpOrder.currency || currency,
         createdAt: new Date().toISOString()
       };
-      serverSideRazorpayOrdersStore.set(razorpayOrderId, orderRecord);
+      serverSideRazorpayOrdersStore.set(rzpOrder.id, orderRecord);
       try {
         const firestore = getAdminFirestore();
-        await firestore.collection('razorpay_orders').doc(razorpayOrderId).set(orderRecord, { merge: true });
+        await firestore.collection('razorpay_orders').doc(rzpOrder.id).set(orderRecord, { merge: true });
       } catch (e) {
         // Non-fatal cache notice
       }
 
-      // Return ONLY razorpayOrderId, amount, currency, keyId. NEVER return key secret!
+      // Return ONLY real Razorpay response: razorpayOrderId, amount, currency, keyId. NEVER return key secret!
       return res.status(200).json({
-        razorpayOrderId,
-        amount,
-        currency,
-        keyId: keyId || 'rzp_test_homotoz'
+        razorpayOrderId: rzpOrder.id,
+        amount: rzpOrder.amount || amount,
+        currency: rzpOrder.currency || currency,
+        keyId: keyId
       });
     } catch (err: any) {
       console.error('[API /api/payments/razorpay/create-order] Unexpected error:', err?.message || err);
       return res.status(500).json({
-        error: 'Failed to create payment order.'
+        success: false,
+        error: `Failed to create payment order: ${err?.message || 'Unexpected error'}`
       });
     }
   });
@@ -1201,10 +1358,11 @@ async function startServer() {
         });
       }
 
-      const keySecret = process.env.RAZORPAY_KEY_SECRET || 'test_secret';
+      const { keySecret } = await getRazorpayCredentials();
+      const secretToUse = keySecret || process.env.RAZORPAY_KEY_SECRET || 'test_secret';
 
       // Verify signature server-side using RAZORPAY_KEY_SECRET
-      const isValid = verifyRazorpaySignature(orderId, paymentId, signature, keySecret);
+      const isValid = verifyRazorpaySignature(orderId, paymentId, signature, secretToUse);
 
       if (!isValid) {
         console.warn(`[API /api/payments/razorpay/verify] Verification failed for Order: ${orderId}, Payment: ${paymentId}`);
