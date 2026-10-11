@@ -72,6 +72,14 @@ import {
 import { ALL_HDD_CATALOG } from '../data/hddCatalogPresets';
 import { CANONICAL_WIRE_CATALOG, findWireInLiveProducts, isWireProduct } from '../data/wireCatalogPresets';
 export { CANONICAL_WIRE_CATALOG, findWireInLiveProducts, isWireProduct };
+import { 
+  CANONICAL_POE_PRESETS, 
+  findPoeInLiveProducts, 
+  isPoeProduct, 
+  extractPoeChannels, 
+  type PoeCatalogItemDefinition 
+} from '../data/poeCatalogPresets';
+export { CANONICAL_POE_PRESETS, findPoeInLiveProducts, isPoeProduct, extractPoeChannels, type PoeCatalogItemDefinition };
 import { CANONICAL_NVR_PRESETS } from '../data/recorderCatalogPresets';
 import { 
   isRecorderProduct, 
@@ -3679,6 +3687,9 @@ export async function seedInitialProductsIfEmpty(): Promise<void> {
 
     // Ensure canonical CP Plus 4CH DVR exists in Firestore
     await ensureCpPlusDvrInFirestore();
+
+    // Ensure canonical PoE Switches (POE 4CH & POE 8CH) exist in Firestore
+    await ensurePoeCatalogInFirestore();
   } catch (err) {
     console.warn('Notice seeding catalog products:', err);
   }
@@ -4203,6 +4214,90 @@ export async function ensureWireCatalogInFirestore(): Promise<void> {
     console.warn('[Wire Catalog]: Notice ensuring wire catalog in Firestore:', err);
   }
 }
+
+/**
+ * Ensures the canonical PoE Network Switches (POE 4 Channel & POE 8 Channel) exist in Firestore.
+ * AUDIT & DEDUPLICATION RULES:
+ * 1. Checks if a valid PoE record already exists in Firestore by ID or by PoE product matching and channel count.
+ * 2. If it already exists: preserves same productId, never duplicates, never overwrites custom prices/images/active status.
+ * 3. If no record exists: provisions canonical PoE catalog items with canonical pricing:
+ *    gstAmount = profitAmount * 0.18
+ *    finalCustomerPrice = productCost + profitAmount + gstAmount
+ */
+export async function ensurePoeCatalogInFirestore(): Promise<void> {
+  try {
+    const snap = await getDocs(collection(db, COLLECTIONS.PRODUCTS));
+    const existingDocs = snap.docs.map(d => ({ id: d.id, ...d.data() } as Product));
+
+    for (const canonical of CANONICAL_POE_PRESETS) {
+      const live = findPoeInLiveProducts(canonical, existingDocs);
+      if (!live) {
+        const pricing = calculateCostProfitPricing(canonical.productCost, canonical.profitAmount, canonical.gstRate);
+        const docRef = doc(db, COLLECTIONS.PRODUCTS, canonical.productId);
+        const now = new Date().toISOString();
+        const formatted = formatProductToFirestore({
+          id: canonical.productId,
+          productId: canonical.productId,
+          name: canonical.name,
+          productName: canonical.name,
+          brand: canonical.brand,
+          brandId: canonical.brandId,
+          itemType: 'POWER_SUPPLY',
+          category: 'CCTV',
+          categoryName: 'CCTV',
+          categoryId: 'cat-cctv',
+          subCategory: 'IP',
+          productType: 'POE Switch',
+          channels: canonical.channels,
+          model: canonical.model,
+          sku: canonical.sku,
+          variant: canonical.variant,
+          unitType: canonical.unitType,
+          productCost: canonical.productCost,
+          profitAmount: canonical.profitAmount,
+          basePrice: canonical.productCost + canonical.profitAmount,
+          gstRate: canonical.gstRate,
+          gstPercent: canonical.gstRate,
+          gstAmount: pricing.gstAmount,
+          price: pricing.finalCustomerPrice,
+          finalPrice: pricing.finalCustomerPrice,
+          finalCustomerPrice: pricing.finalCustomerPrice,
+          imageUrl: canonical.imageUrl,
+          imageUpdatedAt: now,
+          specifications: canonical.specifications,
+          specification: canonical.specifications,
+          description: canonical.description,
+          active: canonical.active,
+          isActive: canonical.active,
+          stock: 25,
+          currentStock: 25,
+          minStockLevel: 5,
+          stockStatus: 'In Stock',
+          createdAt: now,
+          updatedAt: now
+        });
+        await setDoc(docRef, sanitizeForFirestore(formatted), { merge: true });
+        console.log(`[PoE Catalog]: Provisioned canonical ${canonical.name} (${canonical.productId}) into Firestore.`);
+      } else {
+        // Document exists: safely backfill channels, subCategory='IP', productType='POE Switch', and itemType='POWER_SUPPLY' if missing
+        const targetId = live.id || live.productId || canonical.productId;
+        const updates: Record<string, any> = {};
+        if (!live.channels) updates.channels = canonical.channels;
+        if (!live.subCategory) updates.subCategory = 'IP';
+        if (!live.productType) updates.productType = 'POE Switch';
+        if (!live.itemType) updates.itemType = 'POWER_SUPPLY';
+        if (!live.category) updates.category = 'CCTV';
+        if (Object.keys(updates).length > 0) {
+          await setDoc(doc(db, COLLECTIONS.PRODUCTS, targetId), sanitizeForFirestore(updates), { merge: true });
+          console.log(`[PoE Catalog]: Backfilled missing metadata for existing doc (${targetId}).`);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[PoE Catalog]: Notice ensuring PoE catalog in Firestore:', err);
+  }
+}
+
 
 
 export function subscribeToAMCSubscriptions(

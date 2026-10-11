@@ -26,6 +26,7 @@ import { CpPlusVariantManagement } from '../products/CpPlusVariantManagement';
 import { CctvFormFactorManagement, CCTVTabType } from '../products/CctvFormFactorManagement';
 import { HddCatalogManagement, HddTabGroup } from '../products/HddCatalogManagement';
 import { WireCatalogManagement } from '../products/WireCatalogManagement';
+import { PoeCatalogManagement } from '../products/PoeCatalogManagement';
 import { RecorderCatalogManagement } from '../products/RecorderCatalogManagement';
 import { PramaCatalogItemTemplate } from '../../data/cctvCatalogPresets';
 import { 
@@ -41,8 +42,10 @@ import { matchProductSearch, highlightMatch } from '../../utils/productSearchUti
 import { 
   ensureDvrCatalogInFirestore, 
   ensureNvrCatalogInFirestore,
-  ensureWireCatalogInFirestore, 
-  isDvrProduct 
+  ensureWireCatalogInFirestore,
+  ensurePoeCatalogInFirestore,
+  isDvrProduct,
+  isPoeProduct
 } from '../../services/firestoreService';
 import { isRecorderProduct, classifyRecorderType } from '../../utils/recorderClassifier';
 import {
@@ -73,7 +76,8 @@ import {
   Video,
   HardDrive,
   Network,
-  Cable
+  Cable,
+  Zap
 } from 'lucide-react';
 
 const MAIN_CATEGORIES: ProductCategory[] = [
@@ -132,7 +136,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const canEditProduct = isSuperAdmin || hasPermission('products', 'edit') || hasPermission('products', 'create');
 
   // Filter and Layout States
-  const [catalogActiveTab, setCatalogActiveTab] = useState<'ALL' | 'CP_PLUS_2_4_MP' | 'CCTV_FORM_FACTORS' | 'HDD_CATALOG' | 'WIRE_CATALOG' | 'DVR_CATALOG' | 'NVR_CATALOG'>('ALL');
+  const [catalogActiveTab, setCatalogActiveTab] = useState<'ALL' | 'CP_PLUS_2_4_MP' | 'CCTV_FORM_FACTORS' | 'HDD_CATALOG' | 'WIRE_CATALOG' | 'POE_CATALOG' | 'DVR_CATALOG' | 'NVR_CATALOG'>('ALL');
   const [cctvSubTab, setCctvSubTab] = useState<CCTVTabType>('HD');
   const [hddInitialGroup, setHddInitialGroup] = useState<HddTabGroup>('ALL');
   const [recorderInitialBrand, setRecorderInitialBrand] = useState<'All' | 'CP Plus' | 'Prama' | 'Hikvision'>('All');
@@ -140,6 +144,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [selectedCCTVGroup, setSelectedCCTVGroup] = useState<'ALL' | CCTVItemGroup>('ALL');
   const [selectedBrand, setSelectedBrand] = useState<string>('All');
   const [selectedStatus, setSelectedStatus] = useState<string>('All');
+  const [systemFilter, setSystemFilter] = useState<'All' | 'HD' | 'IP'>('All');
+  const [poeFilterType, setPoeFilterType] = useState<'ALL' | 'POE' | 'SMPS'>('ALL');
   const [localSearch, setLocalSearch] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
 
@@ -166,11 +172,12 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
   const [quickPriceProduct, setQuickPriceProduct] = useState<Product | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
-  // Ensure DVR, NVR and Wire catalog are provisioned and present in catalog on mount
+  // Ensure DVR, NVR, Wire, and PoE catalog are provisioned and present in catalog on mount
   React.useEffect(() => {
     ensureDvrCatalogInFirestore().catch(console.warn);
     ensureNvrCatalogInFirestore().catch(console.warn);
     ensureWireCatalogInFirestore().catch(console.warn);
+    ensurePoeCatalogInFirestore().catch(console.warn);
   }, []);
 
   // Available camera / device brands list (Excludes HDD storage categories to prevent camera brand list pollution)
@@ -280,7 +287,35 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         (selectedStatus === 'Active' && isItemActive) ||
         (selectedStatus === 'Inactive' && !isItemActive);
 
-      return matchCat && matchCctvGroup && matchBrand && matchStatus;
+      // CCTV Architecture System (HD vs IP) matching
+      let matchSystem = true;
+      if (systemFilter !== 'All' && isCctv) {
+        const isPoe = isPoeProduct(p);
+        const isNvr = isRecorderProduct(p) && classifyRecorderType(p) === 'NVR';
+        const isDvrItem = isRecorderProduct(p) && classifyRecorderType(p) === 'DVR';
+        const text = `${p.id || ''} ${p.productId || ''} ${p.name || ''} ${p.subCategory || ''} ${p.productType || ''} ${p.cameraType || ''} ${p.variant || ''}`.toLowerCase();
+        const isIp = isPoe || isNvr || p.subCategory === 'IP' || p.cameraType === 'IP Camera' || text.includes('cat6') || text.includes('lan cable') || p.id.includes('-ip-');
+        const isHd = isDvrItem || (!isPoe && (text.includes('smps') || text.includes('3+1') || p.cameraType === 'HD Camera' || p.id.includes('-hd-')));
+
+        if (systemFilter === 'IP') {
+          matchSystem = isIp;
+        } else if (systemFilter === 'HD') {
+          matchSystem = isHd;
+        }
+      }
+
+      // Power Supply sub-type filter (HD SMPS vs IP PoE Switches)
+      let matchPowerType = true;
+      if (selectedCCTVGroup === 'POWER_SUPPLY' && poeFilterType !== 'ALL') {
+        const isPoe = isPoeProduct(p);
+        if (poeFilterType === 'POE') {
+          matchPowerType = isPoe;
+        } else if (poeFilterType === 'SMPS') {
+          matchPowerType = !isPoe;
+        }
+      }
+
+      return matchCat && matchCctvGroup && matchBrand && matchStatus && matchSystem && matchPowerType;
     });
 
     // Apply Catalog Production Readiness Filter
@@ -304,7 +339,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       // 'newest' default
       return new Date(b.createdAt || '').getTime() - new Date(a.createdAt || '').getTime();
     });
-  }, [products, selectedCategory, selectedCCTVGroup, selectedBrand, selectedStatus, effectiveQuery, sortBy, readinessFilter, filterItems]);
+  }, [products, selectedCategory, selectedCCTVGroup, selectedBrand, selectedStatus, systemFilter, poeFilterType, effectiveQuery, sortBy, readinessFilter, filterItems]);
 
   // Overall catalog metrics
   const catalogStats = useMemo(() => {
@@ -804,6 +839,27 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
         <button
           type="button"
+          onClick={() => setCatalogActiveTab('POE_CATALOG')}
+          id="tab-poe-catalog"
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            catalogActiveTab === 'POE_CATALOG'
+              ? 'bg-amber-700 text-white shadow-xs shadow-amber-700/25'
+              : 'text-slate-600 hover:bg-amber-50 hover:text-amber-800'
+          }`}
+        >
+          <Zap className="w-4 h-4" />
+          <span>CCTV Accessories: PoE Switches</span>
+          <span
+            className={`px-2 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+              catalogActiveTab === 'POE_CATALOG' ? 'bg-amber-600 text-white' : 'bg-amber-100 text-amber-900'
+            }`}
+          >
+            2 Products
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => {
             setRecorderInitialBrand('All');
             setCatalogActiveTab('DVR_CATALOG');
@@ -859,6 +915,8 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         <HddCatalogManagement initialTab={hddInitialGroup} onBack={() => setCatalogActiveTab('ALL')} />
       ) : !effectiveQuery && catalogActiveTab === 'WIRE_CATALOG' ? (
         <WireCatalogManagement onBack={() => setCatalogActiveTab('ALL')} onOpenProductInModal={setEditingProduct} />
+      ) : !effectiveQuery && catalogActiveTab === 'POE_CATALOG' ? (
+        <PoeCatalogManagement onBack={() => setCatalogActiveTab('ALL')} onOpenProductInModal={setEditingProduct} />
       ) : !effectiveQuery && catalogActiveTab === 'DVR_CATALOG' ? (
         <RecorderCatalogManagement
           initialType="DVR"
@@ -997,6 +1055,69 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         />
       )}
 
+      {/* POWER SUPPLY & POE FILTER BANNER (WHEN POWER_SUPPLY GROUP SELECTED) */}
+      {selectedCCTVGroup === 'POWER_SUPPLY' && (
+        <div className="p-3 bg-amber-50/90 border border-amber-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950 animate-fadeIn">
+          <div className="flex items-center gap-2.5">
+            <span className="p-2 bg-amber-600 text-white rounded-xl shrink-0 shadow-xs">
+              <Zap className="w-4 h-4" />
+            </span>
+            <div>
+              <div className="font-bold text-amber-950 flex items-center gap-1.5">
+                <span>Power Supply & PoE Switch Management</span>
+                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-amber-200 text-amber-900">
+                  Android Live Sync
+                </span>
+              </div>
+              <div className="text-[11px] text-amber-800">
+                Filter between HD SMPS power units and IP PoE network switches, or open the dedicated PoE manager.
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="inline-flex items-center p-0.5 bg-amber-200/60 rounded-xl border border-amber-300">
+              <button
+                type="button"
+                onClick={() => setPoeFilterType('ALL')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                  poeFilterType === 'ALL' ? 'bg-amber-700 text-white shadow-xs' : 'text-amber-900 hover:text-amber-950'
+                }`}
+              >
+                All ({products.filter(p => p.itemType === 'POWER_SUPPLY').length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPoeFilterType('POE')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                  poeFilterType === 'POE' ? 'bg-amber-700 text-white shadow-xs' : 'text-amber-900 hover:text-amber-950'
+                }`}
+              >
+                PoE Switches ({products.filter(p => isPoeProduct(p)).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPoeFilterType('SMPS')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                  poeFilterType === 'SMPS' ? 'bg-amber-700 text-white shadow-xs' : 'text-amber-900 hover:text-amber-950'
+                }`}
+              >
+                HD SMPS ({products.filter(p => p.itemType === 'POWER_SUPPLY' && !isPoeProduct(p)).length})
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setCatalogActiveTab('POE_CATALOG')}
+              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 shadow-xs flex items-center gap-1.5"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>Dedicated PoE Manager</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Search & Filter Toolbar */}
       <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col gap-3">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
@@ -1027,6 +1148,20 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
           {/* Filter Dropdowns */}
           <div className="flex flex-wrap items-center gap-2">
+            {/* System Architecture Filter (HD vs IP) */}
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+              <span className="text-[11px] text-slate-500 font-medium whitespace-nowrap">System:</span>
+              <select
+                value={systemFilter}
+                onChange={(e) => setSystemFilter(e.target.value as any)}
+                className="text-xs font-semibold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+              >
+                <option value="All">All Systems</option>
+                <option value="HD">HD Coaxial (SMPS & 3+1)</option>
+                <option value="IP">IP Network (PoE & Cat6)</option>
+              </select>
+            </div>
+
             {/* Brand Filter */}
             <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
               <span className="text-[11px] text-slate-500 font-medium whitespace-nowrap">Brand:</span>

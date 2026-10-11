@@ -19,6 +19,12 @@ import { calculateCostProfitPricing, getInitialCostAndProfit } from '../../utils
 import { CANONICAL_DVR_PRESETS } from '../../data/recorderCatalogPresets';
 import { classifyRecorderType, getRecorderBrand, extractRecorderChannels } from '../../utils/recorderClassifier';
 import { CANONICAL_WIRE_CATALOG, findWireInLiveProducts } from '../../data/wireCatalogPresets';
+import { 
+  CANONICAL_POE_PRESETS, 
+  findPoeInLiveProducts, 
+  isPoeProduct, 
+  extractPoeChannels 
+} from '../../data/poeCatalogPresets';
 import { auth } from '../../lib/firebase';
 import { createCanonicalOrder, generateCanonicalOrderId } from '../../services/orderRepository';
 import {
@@ -54,6 +60,7 @@ import {
   Bell,
   Video,
   HardDrive,
+  Network,
   ShieldCheck,
   Tag,
   Package,
@@ -296,6 +303,8 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
   const [includeInstallation, setIncludeInstallation] = useState<boolean>(true);
 
   // Configurator options (CCTV Surveillance)
+  const [cctvSystemType, setCctvSystemType] = useState<'HD' | 'IP'>('HD');
+  const [selectedPoeChannel, setSelectedPoeChannel] = useState<'4CH' | '8CH'>('4CH');
   const [cctvCameraQty, setCctvCameraQty] = useState<number>(4);
   const [selectedCctvCameraId, setSelectedCctvCameraId] = useState<string>('cpplus-hd-camera-2.4mp-basic-bullet');
   const [selectedCctvCameraType, setSelectedCctvCameraType] = useState<CCTVCameraType>('HD Camera');
@@ -618,25 +627,135 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     return (
       liveCctvItems.find(
         (p) =>
-          p.itemType === 'POWER_SUPPLY' ||
-          p.id === 'proteq-hd-power-supply-4ch' ||
-          (p.name && p.name.toLowerCase().includes('power supply'))
+          !isPoeProduct(p) &&
+          (p.itemType === 'POWER_SUPPLY' ||
+           p.id === 'proteq-hd-smps-4ch' ||
+           p.id === 'proteq-hd-power-supply-4ch' ||
+           (p.name && p.name.toLowerCase().includes('smps')) ||
+           (p.name && p.name.toLowerCase().includes('power supply')))
       ) || {
-        id: 'proteq-hd-power-supply-4ch',
-        name: 'Power Supply 4 Channel',
-        productName: 'Power Supply 4 Channel',
-        brand: 'Proteq',
-        basePrice: 1105,
-        price: 1105,
+        id: 'proteq-hd-smps-4ch',
+        name: 'SMPS 4 Channel',
+        productName: 'SMPS 4 Channel',
+        brand: 'Prama',
+        basePrice: 585,
+        price: 585,
         unitType: 'Per Unit',
         gstRate: hwGst,
-        finalPrice: Math.round(1105 * (1 + hwGst / 100)),
+        finalPrice: 585,
+        finalCustomerPrice: 585,
         active: true,
         imageUrl: 'https://images.unsplash.com/photo-1588508065123-287b28e013da?w=600&auto=format&fit=crop&q=80',
         description: '4-Channel Regulated CCTV Power Supply'
       }
     );
   }, [liveCctvItems, settings]);
+
+  // Live PoE 4CH and 8CH Switch items directly read from Firestore
+  const livePoe4ChItem = useMemo(() => {
+    return products.find(
+      (p) =>
+        p.id === 'cctv-ip-poe-4ch' ||
+        p.productId === 'cctv-ip-poe-4ch' ||
+        p.id === 'proteq-ip-poe-4ch' ||
+        (isPoeProduct(p) && extractPoeChannels(p) === '4CH')
+    );
+  }, [products]);
+
+  const livePoe8ChItem = useMemo(() => {
+    return products.find(
+      (p) =>
+        p.id === 'cctv-ip-poe-8ch' ||
+        p.productId === 'cctv-ip-poe-8ch' ||
+        p.id === 'proteq-ip-poe-8ch' ||
+        (isPoeProduct(p) && extractPoeChannels(p) === '8CH')
+    );
+  }, [products]);
+
+  const defaultPoe4Price = useMemo(() => {
+    const c4 = CANONICAL_POE_PRESETS.find(p => p.channels === '4CH');
+    const hwGst = Number(settings?.defaultHardwareGst ?? 18);
+    return c4 ? calculateCostProfitPricing(c4.productCost, c4.profitAmount, hwGst).finalCustomerPrice : 0;
+  }, [settings]);
+
+  const defaultPoe8Price = useMemo(() => {
+    const c8 = CANONICAL_POE_PRESETS.find(p => p.channels === '8CH');
+    const hwGst = Number(settings?.defaultHardwareGst ?? 18);
+    return c8 ? calculateCostProfitPricing(c8.productCost, c8.profitAmount, hwGst).finalCustomerPrice : 0;
+  }, [settings]);
+
+  // Authoritative live PoE item for IP CCTV flow
+  const cctvPoeItem = useMemo(() => {
+    const hwGst = Number(settings?.defaultHardwareGst ?? 18);
+    const target = selectedPoeChannel === '8CH'
+      ? (livePoe8ChItem || livePoe4ChItem)
+      : (livePoe4ChItem || livePoe8ChItem);
+
+    if (target) {
+      const finalPrice = Number(target.finalCustomerPrice ?? target.finalPrice ?? target.price ?? 0);
+      const cost = Number(target.productCost ?? 0);
+      const profit = Number(target.profitAmount ?? 0);
+      const gst = target.gstAmount !== undefined && !isNaN(Number(target.gstAmount))
+        ? Number(target.gstAmount)
+        : Number(((profit * hwGst) / 100).toFixed(2));
+
+      return {
+        ...target,
+        id: target.id || target.productId || (selectedPoeChannel === '8CH' ? 'cctv-ip-poe-8ch' : 'cctv-ip-poe-4ch'),
+        productId: target.productId || target.id || (selectedPoeChannel === '8CH' ? 'cctv-ip-poe-8ch' : 'cctv-ip-poe-4ch'),
+        name: target.name || (selectedPoeChannel === '8CH' ? 'POE 8 Channel' : 'POE 4 Channel'),
+        productName: target.productName || target.name || (selectedPoeChannel === '8CH' ? 'POE 8 Channel' : 'POE 4 Channel'),
+        model: target.model || (selectedPoeChannel === '8CH' ? 'PRA-POE-08CH-100M' : 'PRA-POE-04CH-100M'),
+        sku: target.sku || (selectedPoeChannel === '8CH' ? 'POE-8CH-100M' : 'POE-4CH-100M'),
+        variant: target.variant || (selectedPoeChannel === '8CH' ? '8 Port PoE Switch' : '4 Port PoE Switch'),
+        channels: selectedPoeChannel,
+        productCost: cost,
+        profitAmount: profit,
+        gstRate: Number(target.gstRate ?? hwGst),
+        gstAmount: gst,
+        basePrice: cost + profit > 0 ? cost + profit : finalPrice,
+        price: finalPrice,
+        finalPrice: finalPrice,
+        finalCustomerPrice: finalPrice,
+        imageUrl: target.imageUrl || (selectedPoeChannel === '8CH'
+          ? 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=600&auto=format&fit=crop&q=80'
+          : 'https://images.unsplash.com/photo-1544197150-b99a580bb7a8?w=600&auto=format&fit=crop&q=80'),
+        imageUpdatedAt: target.imageUpdatedAt || '',
+        active: target.active !== undefined ? target.active : (target.isActive !== undefined ? target.isActive : true)
+      };
+    }
+
+    // Default canonical fallback if Firestore sync is still pending
+    const defaultCost = selectedPoeChannel === '8CH' ? 2400 : 1450;
+    const defaultProfit = selectedPoeChannel === '8CH' ? 700 : 450;
+    const defaultGst = Number(((defaultProfit * hwGst) / 100).toFixed(2));
+    const defaultFinal = defaultCost + defaultProfit + defaultGst;
+
+    return {
+      id: selectedPoeChannel === '8CH' ? 'cctv-ip-poe-8ch' : 'cctv-ip-poe-4ch',
+      productId: selectedPoeChannel === '8CH' ? 'cctv-ip-poe-8ch' : 'cctv-ip-poe-4ch',
+      name: selectedPoeChannel === '8CH' ? 'POE 8 Channel' : 'POE 4 Channel',
+      productName: selectedPoeChannel === '8CH' ? 'POE 8 Channel' : 'POE 4 Channel',
+      brand: 'Prama',
+      model: selectedPoeChannel === '8CH' ? 'PRA-POE-08CH-100M' : 'PRA-POE-04CH-100M',
+      sku: selectedPoeChannel === '8CH' ? 'POE-8CH-100M' : 'POE-4CH-100M',
+      variant: selectedPoeChannel === '8CH' ? '8 Port PoE Switch (10/100M)' : '4 Port PoE Switch (10/100M)',
+      channels: selectedPoeChannel,
+      productCost: defaultCost,
+      profitAmount: defaultProfit,
+      basePrice: defaultCost + defaultProfit,
+      gstRate: hwGst,
+      gstAmount: defaultGst,
+      price: defaultFinal,
+      finalPrice: defaultFinal,
+      finalCustomerPrice: defaultFinal,
+      imageUrl: selectedPoeChannel === '8CH'
+        ? 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=600&auto=format&fit=crop&q=80'
+        : 'https://images.unsplash.com/photo-1544197150-b99a580bb7a8?w=600&auto=format&fit=crop&q=80',
+      imageUpdatedAt: '',
+      active: true
+    };
+  }, [livePoe4ChItem, livePoe8ChItem, selectedPoeChannel, settings]);
 
   const cctvHddItem = useMemo(() => {
     const hwGst = Number(settings?.defaultHardwareGst ?? 18);
@@ -997,7 +1116,16 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
         : 0;
       const wireRate = cctvWireItem.basePrice ?? cctvWireItem.price ?? 0;
       const wireBase = wireRate * wireMeters;
-      const psBase = cctvIncludePowerSupply ? (cctvPowerSupplyItem.basePrice ?? cctvPowerSupplyItem.price ?? 0) : 0;
+
+      const isIp = cctvSystemType === 'IP';
+      const activePowerItem = isIp ? cctvPoeItem : cctvPowerSupplyItem;
+      const psFinal = (cctvIncludePowerSupply && activePowerItem)
+        ? Number(activePowerItem.finalCustomerPrice ?? activePowerItem.finalPrice ?? activePowerItem.price ?? 0)
+        : 0;
+      const psGstRate = Number(activePowerItem?.gstRate ?? activePowerItem?.gstPercent ?? hardwareGstRate);
+      const psBase = cctvIncludePowerSupply && activePowerItem
+        ? Number(activePowerItem.basePrice ?? (psFinal > 0 ? Math.round(psFinal / (1 + psGstRate / 100)) : 0))
+        : 0;
       const hddBase = cctvIncludeHdd ? (cctvHddItem.basePrice ?? cctvHddItem.price ?? 0) : 0;
       const instBase = cctvIncludeInstallation ? (cctvInstallationItem.basePrice ?? cctvInstallationItem.price ?? 0) : 0;
 
@@ -1012,7 +1140,11 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
             : Math.round((dvrBase * dvrGstRate) / 100))
         : 0;
       const wireGst = Math.round((wireBase * Number(cctvWireItem.gstRate ?? cctvWireItem.gstPercent ?? hardwareGstRate)) / 100);
-      const psGst = Math.round((psBase * Number(cctvPowerSupplyItem.gstRate ?? cctvPowerSupplyItem.gstPercent ?? hardwareGstRate)) / 100);
+      const psGst = (cctvIncludePowerSupply && activePowerItem)
+        ? (activePowerItem.gstAmount !== undefined && !isNaN(Number(activePowerItem.gstAmount))
+            ? Number(activePowerItem.gstAmount)
+            : Math.round((psBase * psGstRate) / 100))
+        : 0;
       const hddGst = Math.round((hddBase * Number(cctvHddItem.gstRate ?? cctvHddItem.gstPercent ?? hardwareGstRate)) / 100);
       const instGst = Math.round((instBase * Number(cctvInstallationItem.gstRate ?? cctvInstallationItem.gstPercent ?? serviceGstRate)) / 100);
 
@@ -1120,6 +1252,8 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     cctvDvrItem,
     cctvWireItem,
     cctvPowerSupplyItem,
+    cctvPoeItem,
+    cctvSystemType,
     cctvHddItem,
     cctvInstallationItem,
     cctvCameraQty,
@@ -1211,14 +1345,17 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     const isCustom = Boolean(selectedCustomProduct);
     const isCctv = selectedCategory === 'CCTV';
 
+    const isIp = cctvSystemType === 'IP';
+    const activePowerItem = isIp ? cctvPoeItem : cctvPowerSupplyItem;
+
     const itemsSummary = isCustom
       ? `1x ${selectedCustomProduct!.name || selectedCustomProduct!.productName}`
       : isCctv
       ? [
           `${cctvCameraQty}x ${cctvCameraItem.name}`,
           cctvIncludeDvr && cctvDvrItem ? `1x ${cctvDvrItem.name?.replace(/\bProteq\b/gi, 'Prama') || `${currentCameraBrand} DVR`}` : null,
-          `${wireMeters}m 3+1 CCTV Cable`,
-          cctvIncludePowerSupply ? `1x ${cctvPowerSupplyItem.name}` : null,
+          `${wireMeters}m ${isIp ? 'Cat6 LAN Cable' : '3+1 CCTV Cable'}`,
+          cctvIncludePowerSupply ? `1x ${activePowerItem.name}` : null,
           cctvIncludeHdd ? `1x ${cctvHddItem.name}` : null,
           cctvIncludeInstallation ? '1x CCTV Setup & Commissioning' : null
         ]
@@ -1280,11 +1417,17 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
             ? [
                 {
                   type: 'Product' as const,
-                  itemId: cctvPowerSupplyItem.id,
-                  title: cctvPowerSupplyItem.name || 'Power Supply 4 Channel',
-                  unitPrice: cctvPowerSupplyItem.basePrice ?? cctvPowerSupplyItem.price ?? 0,
+                  itemId: activePowerItem.id || (activePowerItem as any).productId,
+                  title: activePowerItem.name || (isIp ? 'PoE Switch' : 'Power Supply 4 Channel'),
+                  unitPrice: isIp
+                    ? (activePowerItem.finalCustomerPrice ?? activePowerItem.price ?? calculatedBill.psBase)
+                    : (activePowerItem.basePrice ?? activePowerItem.price ?? 0),
                   quantity: 1,
-                  totalPrice: calculatedBill.psBase
+                  totalPrice: isIp
+                    ? (activePowerItem.finalCustomerPrice ?? activePowerItem.price ?? calculatedBill.psBase)
+                    : calculatedBill.psBase,
+                  imageUrl: activePowerItem.imageUrl,
+                  imageUpdatedAt: (activePowerItem as any).imageUpdatedAt
                 }
               ]
             : []),
@@ -1500,7 +1643,9 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     setSyncTestCctvProductId(prodId);
     let target = liveCctvItems.find((p) => p.id === prodId);
     if (!target) {
-      if (prodId.includes('dvr')) target = cctvDvrItem;
+      if (prodId.includes('poe-4ch') || prodId === 'cctv-ip-poe-4ch') target = livePoe4ChItem || cctvPoeItem;
+      else if (prodId.includes('poe-8ch') || prodId === 'cctv-ip-poe-8ch') target = livePoe8ChItem || cctvPoeItem;
+      else if (prodId.includes('dvr')) target = cctvDvrItem;
       else if (prodId.includes('cable') || prodId.includes('wire')) target = cctvWireItem;
       else if (prodId.includes('power-supply')) target = cctvPowerSupplyItem;
       else if (prodId.includes('hdd')) target = cctvHddItem;
@@ -1520,7 +1665,9 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
     try {
       let targetProduct = liveCctvItems.find((p) => p.id === syncTestCctvProductId);
       if (!targetProduct) {
-        if (syncTestCctvProductId.includes('dvr')) targetProduct = cctvDvrItem;
+        if (syncTestCctvProductId.includes('poe-4ch') || syncTestCctvProductId === 'cctv-ip-poe-4ch') targetProduct = livePoe4ChItem || cctvPoeItem;
+        else if (syncTestCctvProductId.includes('poe-8ch') || syncTestCctvProductId === 'cctv-ip-poe-8ch') targetProduct = livePoe8ChItem || cctvPoeItem;
+        else if (syncTestCctvProductId.includes('dvr')) targetProduct = cctvDvrItem;
         else if (syncTestCctvProductId.includes('cable') || syncTestCctvProductId.includes('wire')) targetProduct = cctvWireItem;
         else if (syncTestCctvProductId.includes('power-supply')) targetProduct = cctvPowerSupplyItem;
         else if (syncTestCctvProductId.includes('hdd')) targetProduct = cctvHddItem;
@@ -2041,6 +2188,8 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                         type="button"
                         onClick={() => {
                           setSelectedSubCategory('HD Camera System');
+                          setCctvSystemType('HD');
+                          setSelectedCctvCameraType('HD Camera');
                           setCurrentStep('BRAND_SELECT');
                         }}
                         className="w-full p-3.5 bg-blue-950/70 hover:bg-blue-900/60 border-2 border-blue-500/50 hover:border-blue-400 rounded-2xl flex items-center justify-between text-left transition-all group cursor-pointer shadow-lg"
@@ -2057,25 +2206,41 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                               </span>
                             </div>
                             <div className="text-[11px] text-slate-300">
-                              Bullet & Dome Night Color Vision with Audio Mic
+                              Bullet & Dome Night Color Vision with Audio Mic + 12V SMPS
                             </div>
                           </div>
                         </div>
                         <ChevronRight className="w-4 h-4 text-blue-400 group-hover:translate-x-1 transition-transform" />
                       </button>
 
-                      <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-2xl flex items-center justify-between opacity-80">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSubCategory('IP Network System');
+                          setCctvSystemType('IP');
+                          setSelectedCctvCameraType('IP Camera');
+                          setCurrentStep('BRAND_SELECT');
+                        }}
+                        className="w-full p-3.5 bg-amber-950/70 hover:bg-amber-900/60 border-2 border-amber-500/50 hover:border-amber-400 rounded-2xl flex items-center justify-between text-left transition-all group cursor-pointer shadow-lg"
+                      >
                         <div className="flex items-center gap-3">
-                          <div className="p-2.5 bg-slate-800 text-slate-400 rounded-xl">
-                            <HardDrive className="w-5 h-5" />
+                          <div className="p-2.5 bg-amber-500/20 text-amber-400 rounded-xl">
+                            <Network className="w-5 h-5" />
                           </div>
                           <div>
-                            <div className="font-semibold text-slate-300 text-xs">IP Network System (PoE NVR)</div>
-                            <div className="text-[10px] text-slate-400">Ultra HD 4K Gigabit Ethernet</div>
+                            <div className="font-bold text-white text-xs flex items-center gap-1.5">
+                              IP Network System (PoE NVR)
+                              <span className="text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.2 rounded-full">
+                                Gigabit PoE
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-300">
+                              Ultra HD PoE Cameras + 4CH/8CH PoE Switch
+                            </div>
                           </div>
                         </div>
-                        <ChevronRight className="w-4 h-4 text-slate-400" />
-                      </div>
+                        <ChevronRight className="w-4 h-4 text-amber-400 group-hover:translate-x-1 transition-transform" />
+                      </button>
                     </>
                   ) : (
                     <>
@@ -3062,6 +3227,97 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                       </div>
                     </div>
 
+                    {/* Dedicated PoE Switch Card for IP CCTV */}
+                    {cctvSystemType === 'IP' && (
+                      <div className="p-3.5 bg-slate-900 rounded-2xl border border-amber-500/40 space-y-3 shadow-md">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <div className="font-bold text-white text-xs flex items-center gap-1.5">
+                              <Zap className="w-3.5 h-3.5 text-amber-400" />
+                              PoE Network Switch (Gigabit PoE)
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              Power delivery & IP network transmission
+                            </div>
+                          </div>
+                          <span className="text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded-full font-mono font-bold">
+                            Live Master
+                          </span>
+                        </div>
+
+                        {/* 4CH vs 8CH Switch Selector */}
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPoeChannel('4CH')}
+                            className={`p-2 rounded-xl text-left border transition-all cursor-pointer ${
+                              selectedPoeChannel === '4CH'
+                                ? 'bg-amber-950/80 border-amber-500 text-white shadow-sm ring-1 ring-amber-500/40'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-[11px] font-bold text-white">POE 4 Channel</span>
+                              <span className="text-[9px] font-mono font-bold bg-amber-900/60 text-amber-300 px-1 rounded">
+                                4 Port
+                              </span>
+                            </div>
+                            <div className="text-xs font-mono font-bold text-emerald-400">
+                              ₹{Number(livePoe4ChItem?.finalCustomerPrice ?? livePoe4ChItem?.price ?? defaultPoe4Price).toLocaleString('en-IN')}
+                            </div>
+                            <div className="text-[9px] text-slate-400 mt-0.5">Up to 4 IP Cameras</div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPoeChannel('8CH')}
+                            className={`p-2 rounded-xl text-left border transition-all cursor-pointer ${
+                              selectedPoeChannel === '8CH'
+                                ? 'bg-amber-950/80 border-amber-500 text-white shadow-sm ring-1 ring-amber-500/40'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-[11px] font-bold text-white">POE 8 Channel</span>
+                              <span className="text-[9px] font-mono font-bold bg-amber-900/60 text-amber-300 px-1 rounded">
+                                8 Port
+                              </span>
+                            </div>
+                            <div className="text-xs font-mono font-bold text-emerald-400">
+                              ₹{Number(livePoe8ChItem?.finalCustomerPrice ?? livePoe8ChItem?.price ?? defaultPoe8Price).toLocaleString('en-IN')}
+                            </div>
+                            <div className="text-[9px] text-slate-400 mt-0.5">Up to 8 IP Cameras</div>
+                          </button>
+                        </div>
+
+                        {/* Active PoE Product Details Card */}
+                        <div className="p-2.5 bg-slate-950/70 border border-slate-800 rounded-xl flex items-center gap-3">
+                          <div className="w-12 h-12 rounded-lg border border-slate-700 overflow-hidden bg-slate-900 shrink-0 flex items-center justify-center">
+                            {cctvPoeItem.imageUrl ? (
+                              <img
+                                src={cctvPoeItem.imageUrl}
+                                alt={cctvPoeItem.name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Network className="w-5 h-5 text-amber-400" />
+                            )}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-bold text-white truncate">{cctvPoeItem.name}</div>
+                            <div className="text-[10px] text-slate-400 font-mono truncate">{cctvPoeItem.model || cctvPoeItem.sku}</div>
+                            <div className="text-[9px] text-slate-500 font-mono">ID: {cctvPoeItem.id}</div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-xs font-black font-mono text-emerald-400">
+                              ₹{Number(cctvPoeItem.finalCustomerPrice ?? cctvPoeItem.price ?? 0).toLocaleString('en-IN')}
+                            </div>
+                            <div className="text-[9px] text-slate-400 font-mono">Incl. GST</div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Included Hardware Breakdown */}
                     <div className="p-3 bg-slate-900 rounded-2xl border border-slate-800 space-y-2 text-[11px]">
                       <div className="font-bold text-slate-300 text-xs">Surveillance System Components</div>
@@ -3084,8 +3340,16 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                           </span>
                         </div>
                         <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
-                          <span>4-Channel Regulated Power Supply</span>
-                          <span className="font-mono text-slate-200">₹{cctvPowerSupplyItem.basePrice ?? cctvPowerSupplyItem.price ?? 0}</span>
+                          <span>
+                            {cctvSystemType === 'IP' 
+                              ? (cctvPoeItem.name || 'PoE Switch')
+                              : '4-Channel Regulated Power Supply'}
+                          </span>
+                          <span className="font-mono text-slate-200">
+                            ₹{cctvSystemType === 'IP' 
+                              ? Number(cctvPoeItem.finalCustomerPrice ?? cctvPoeItem.price ?? 0).toLocaleString('en-IN')
+                              : (cctvPowerSupplyItem.basePrice ?? cctvPowerSupplyItem.price ?? 0)}
+                          </span>
                         </div>
                         <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
                           <span>Surveillance Hard Disk 500GB</span>
@@ -3274,13 +3538,17 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                           </div>
                         )}
                         <div className="flex justify-between">
-                          <span>3+1 CCTV Cable ({wireMeters}m @ ₹{calculatedBill.wireRate}/m)</span>
+                          <span>{cctvSystemType === 'IP' ? 'Cat6 LAN Cable' : '3+1 CCTV Cable'} ({wireMeters}m @ ₹{calculatedBill.wireRate}/m)</span>
                           <span className="font-mono">₹{calculatedBill.wireBase}</span>
                         </div>
                         {cctvIncludePowerSupply && (
                           <div className="flex justify-between">
-                            <span>{cctvPowerSupplyItem.name}</span>
-                            <span className="font-mono">₹{calculatedBill.psBase}</span>
+                            <span>{cctvSystemType === 'IP' ? cctvPoeItem.name : cctvPowerSupplyItem.name}</span>
+                            <span className="font-mono">
+                              ₹{cctvSystemType === 'IP'
+                                ? Number(cctvPoeItem.finalCustomerPrice ?? cctvPoeItem.price ?? calculatedBill.psBase).toLocaleString('en-IN')
+                                : calculatedBill.psBase}
+                            </span>
                           </div>
                         )}
                         {cctvIncludeHdd && (
@@ -4639,7 +4907,13 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                       3+1 CCTV Cable (Current Base: ₹{cctvWireItem.basePrice ?? cctvWireItem.price ?? 0} / m)
                     </option>
                     <option value="proteq-hd-power-supply-4ch">
-                      Power Supply 4CH (Current Base: ₹{cctvPowerSupplyItem.basePrice ?? cctvPowerSupplyItem.price ?? 0})
+                      Power Supply 4CH SMPS (Current Base: ₹{cctvPowerSupplyItem.basePrice ?? cctvPowerSupplyItem.price ?? 0})
+                    </option>
+                    <option value="cctv-ip-poe-4ch">
+                      PoE 4 Channel Switch (Current Price: ₹{livePoe4ChItem?.finalCustomerPrice ?? livePoe4ChItem?.price ?? defaultPoe4Price})
+                    </option>
+                    <option value="cctv-ip-poe-8ch">
+                      PoE 8 Channel Switch (Current Price: ₹{livePoe8ChItem?.finalCustomerPrice ?? livePoe8ChItem?.price ?? defaultPoe8Price})
                     </option>
                     <option value="proteq-hd-hdd-500gb">
                       HDD 500GB (Current Base: ₹{cctvHddItem.basePrice ?? cctvHddItem.price ?? 0})

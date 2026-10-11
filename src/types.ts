@@ -49,7 +49,7 @@ export const CCTV_ITEM_GROUPS: CCTVItemGroupMeta[] = [
   { key: 'DVR', label: '1. DVR Recorders', shortLabel: 'DVR', defaultUnit: 'Per Unit', description: '4 / 8 / 16 Channel HD Coaxial Video Recorders', iconName: 'HardDrive' },
   { key: 'NVR', label: '2. NVR Recorders', shortLabel: 'NVR', defaultUnit: 'Per Unit', description: '4 / 8 / 16 Channel IP Network Video Recorders', iconName: 'Network' },
   { key: 'STORAGE', label: 'Storage / HDD', shortLabel: 'Storage', defaultUnit: 'Per Unit', description: 'Surveillance Hard Drives (500GB - 6TB+)', iconName: 'Database' },
-  { key: 'POWER_SUPPLY', label: 'Power Supply', shortLabel: 'Power', defaultUnit: 'Per Unit', description: '4 / 8 / 16 Channel Camera SMPS', iconName: 'Zap' },
+  { key: 'POWER_SUPPLY', label: 'Power Supply / PoE', shortLabel: 'Power & PoE', defaultUnit: 'Per Unit', description: 'HD SMPS (4/8/16CH) & IP PoE Switches (4/8CH)', iconName: 'Zap' },
   { key: 'WIRE', label: 'CCTV Wire (3+1)', shortLabel: 'Wire', defaultUnit: 'Per Meter', description: 'CP Plus, D-Link & Alloy 3+1 CCTV Coaxial Wire', iconName: 'Cable' },
   { key: 'CABLE', label: 'Cables & Wiring', shortLabel: 'Cable', defaultUnit: 'Per Meter', description: '3+1 Copper CCTV & Cat6 Network Cable', iconName: 'Cable' },
   { key: 'CONNECTOR', label: 'Connectors', shortLabel: 'Connectors', defaultUnit: 'Per Piece', description: 'BNC & DC Power Connectors', iconName: 'Cpu' },

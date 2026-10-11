@@ -760,12 +760,22 @@ const isConnectorOrBoxProduct = (p: Product): boolean => {
   );
 };
 
-// Power Supply / SMPS detection
+// PoE Network Switch detection
+const isPoeProduct = (p: Product): boolean => {
+  if (!p) return false;
+  const id = String(p.id || p.productId || '').toLowerCase();
+  const name = String(p.name || p.productName || '').toLowerCase();
+  const type = String(p.productType || p.subCategory || '').toLowerCase();
+  return id.includes('poe') || name.includes('poe') || type.includes('poe');
+};
+
+// Power Supply / SMPS / PoE detection
 const isPowerSupplyProduct = (p: Product): boolean => {
   if (!p) return false;
   const itemType = String(p.itemType || '').toUpperCase();
   const id = String(p.id || p.productId || '').toLowerCase();
   const name = String(p.name || p.productName || '').toLowerCase();
+  const type = String(p.productType || p.subCategory || '').toLowerCase();
 
   if (itemType === 'CAMERA' || itemType === 'RACK' || itemType === 'CABLE' || itemType === 'STORAGE') return false;
 
@@ -773,9 +783,12 @@ const isPowerSupplyProduct = (p: Product): boolean => {
     itemType === 'POWER_SUPPLY' ||
     id.includes('smps') ||
     id.includes('power-supply') ||
+    id.includes('poe') ||
     name.includes('smps') ||
     name.includes('power supply') ||
     name.includes('poe switch') ||
+    name.includes('poe') ||
+    type.includes('poe') ||
     name.includes('power adapter')
   );
 };
@@ -1756,8 +1769,18 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
       });
     }
 
-    // 5. Power Supply (SMPS, Adapters)
-    const powerSupply = deduplicated.filter((p) => isPowerSupplyProduct(p));
+    // 5. Power Supply (SMPS, Adapters, PoE Switches)
+    let powerSupply = deduplicated.filter((p) => isPowerSupplyProduct(p));
+    if (selectedTab === 'IP') {
+      // For IP CCTV: filter and prioritize PoE Switches (POE 4CH and POE 8CH)
+      const poeItems = powerSupply.filter((p) => isPoeProduct(p));
+      const nonSmps = powerSupply.filter((p) => !isPoeProduct(p) && !String(p.name || '').toLowerCase().includes('smps'));
+      powerSupply = poeItems.length > 0 ? [...poeItems, ...nonSmps] : powerSupply;
+    } else if (selectedTab === 'HD') {
+      // For HD CCTV: preserve HD SMPS products, filter out PoE switches
+      powerSupply = powerSupply.filter((p) => !isPoeProduct(p));
+    }
+
     powerSupply.sort((a, b) => {
       const getSmpsRank = (p: Product) => {
         const text = `${p.name || ''} ${p.variant || ''}`.toUpperCase();
@@ -1816,8 +1839,12 @@ export const CctvFormFactorManagement: React.FC<CctvFormFactorManagementProps> =
       },
       {
         id: 'power_supply',
-        title: 'Power Supply (SMPS & Adapters)',
-        description: 'Centralized regulated multi-channel CCTV power distribution units',
+        title: selectedTab === 'IP' 
+          ? 'PoE Switches & Network Power (PoE 4CH & PoE 8CH)'
+          : 'Power Supply (SMPS & Adapters)',
+        description: selectedTab === 'IP'
+          ? 'Regulated PoE network switches and power injectors for IP camera installations'
+          : 'Centralized regulated multi-channel CCTV power distribution units',
         icon: Zap,
         items: powerSupply
       },

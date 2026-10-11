@@ -6,6 +6,9 @@ export interface ProteqCatalogItemDefinition {
   name: string;
   itemType: CCTVItemGroup;
   category: 'CCTV';
+  subCategory?: string;
+  productType?: string;
+  channels?: string;
   cameraType?: CCTVCameraType;
   resolution?: string;
   indoorOutdoor?: 'Indoor' | 'Outdoor' | 'Indoor/Outdoor';
@@ -16,6 +19,8 @@ export interface ProteqCatalogItemDefinition {
   specifications: string;
   description: string;
   basePrice: number;
+  productCost?: number;
+  profitAmount?: number;
   unitType: ProductUnitType;
   imageUrl: string;
 }
@@ -240,6 +245,46 @@ export const RAW_PROTEQ_CCTV_MASTER_DEFINITIONS: ProteqCatalogItemDefinition[] =
     basePrice: 1875,
     unitType: 'Per Unit',
     imageUrl: ''
+  },
+
+  // 4b. PoE Network Switches (IP CCTV Accessories)
+  {
+    productId: 'cctv-ip-poe-4ch',
+    name: 'POE 4 Channel',
+    itemType: 'POWER_SUPPLY',
+    category: 'CCTV',
+    subCategory: 'IP',
+    productType: 'POE Switch',
+    channels: '4CH',
+    brand: 'Prama',
+    model: 'PRA-POE-04CH-100M',
+    variant: '4 Port PoE Switch (10/100M)',
+    specifications: '4 PoE 10/100M Ports (IEEE 802.3af/at) + 2 Uplink Ethernet Ports, 65W Total Power Budget, 250m Long Distance Transmission Mode, 4KV Surge Protection, Metal Housing',
+    description: 'Prama 4-Port PoE Network Switch engineered specifically for IP security cameras with plug-and-play operation and centralized power delivery.',
+    basePrice: 1981,
+    productCost: 1450,
+    profitAmount: 450,
+    unitType: 'Per Unit',
+    imageUrl: 'https://images.unsplash.com/photo-1544197150-b99a580bb7a8?w=600&auto=format&fit=crop&q=80'
+  },
+  {
+    productId: 'cctv-ip-poe-8ch',
+    name: 'POE 8 Channel',
+    itemType: 'POWER_SUPPLY',
+    category: 'CCTV',
+    subCategory: 'IP',
+    productType: 'POE Switch',
+    channels: '8CH',
+    brand: 'Prama',
+    model: 'PRA-POE-08CH-100M',
+    variant: '8 Port PoE Switch (10/100M)',
+    specifications: '8 PoE 10/100M Ports (IEEE 802.3af/at) + 2 Gigabit Uplink Ports, 120W Total Power Budget, Intelligent Power Prioritization, 250m Extended Mode, 6KV Lightning Protection',
+    description: 'Prama 8-Port Commercial PoE Network Switch designed for high-resolution IP surveillance setups with stable Gigabit bandwidth and overload protection.',
+    basePrice: 3226,
+    productCost: 2400,
+    profitAmount: 700,
+    unitType: 'Per Unit',
+    imageUrl: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=600&auto=format&fit=crop&q=80'
   },
 
   // 5. Cable & Wiring (Hardware)

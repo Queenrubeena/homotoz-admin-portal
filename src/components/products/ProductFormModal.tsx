@@ -20,6 +20,7 @@ import {
   RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS,
   YashicomAudioDoorPhoneMasterTemplate
 } from '../../data/homeSecurityPresets';
+import { CANONICAL_POE_PRESETS } from '../../data/poeCatalogPresets';
 import { 
   calculateCostProfitPricing, 
   getInitialCostAndProfit 
@@ -318,6 +319,30 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setFieldErrors({});
       setFormValidationWarning(null);
       addToast('info', 'Preset Loaded', `Applied Yashicom "${yashicom.name}" specifications${yashicom.basePrice > 0 ? ` and pricing (₹${yashicom.basePrice})` : ' (price pending admin entry)'}.`);
+      return;
+    }
+
+    // Check PoE Presets
+    const poe = CANONICAL_POE_PRESETS.find(p => p.name === templateName);
+    if (poe) {
+      setName(poe.name);
+      setCategory('CCTV');
+      setItemType('POWER_SUPPLY');
+      setBrand(poe.brand);
+      setModel(poe.model);
+      setVariant(poe.variant);
+      setSpecification(poe.specifications);
+      setDescription(poe.description);
+      setProductCost(poe.productCost);
+      setProfitAmount(poe.profitAmount);
+      setUnitType(poe.unitType);
+      setGstPercent(poe.gstRate);
+      setImageUrl(poe.imageUrl);
+      setImageFileMeta({ name: `${poe.name} (Preset Photo)`, size: 'Web Optimized' });
+      setFieldErrors({});
+      setFormValidationWarning(null);
+      addToast('info', 'Preset Loaded', `Applied "${poe.name}" specifications and pricing.`);
+      return;
     }
   };
 
@@ -546,10 +571,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 <option value="Hard Disk 4TB WD">Hard Disk 4TB WD Purple (₹19,834)</option>
                 <option value="Hard Disk 6TB WD">Hard Disk 6TB WD Purple (₹28,290)</option>
               </optgroup>
-              <optgroup label="Power Supplies (SMPS)">
+              <optgroup label="Power Supplies (HD SMPS)">
                 <option value="SMPS 4 Channel">SMPS 4 Channel (₹585)</option>
                 <option value="SMPS 8 Channel">SMPS 8 Channel (₹880)</option>
                 <option value="SMPS 16 Channel">SMPS 16 Channel (₹1,875)</option>
+              </optgroup>
+              <optgroup label="PoE Network Switches (IP CCTV)">
+                <option value="POE 4 Channel">POE 4 Channel (₹1,981)</option>
+                <option value="POE 8 Channel">POE 8 Channel (₹3,226)</option>
               </optgroup>
               <optgroup label="Accessories, Racks & Wiring">
                 <option value="3+1 CCTV Wire">3+1 CCTV Wire (₹19 / Meter)</option>
