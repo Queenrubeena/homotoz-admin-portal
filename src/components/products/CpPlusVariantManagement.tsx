@@ -3,6 +3,7 @@ import { useAdminData } from '../../context/AdminDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { Product } from '../../types';
 import { RAW_CP_PLUS_2_4_MP_VARIANTS, CPPlus24MPVariantDefinition } from '../../data/cctvCatalogPresets';
+import { calculateCostProfitPricing, getInitialCostAndProfit } from '../../utils/pricingUtils';
 import {
   Camera,
   CheckCircle2,
@@ -51,17 +52,20 @@ const VariantEditorCard: React.FC<VariantEditorCardProps> = ({
   const effectiveId = currentProduct.id || currentProduct.productId || defaultDef.productId;
 
   // Local editable form fields
+  const initialPricing = useMemo(() => {
+    return getInitialCostAndProfit(currentProduct, { basePrice: defaultDef.basePrice });
+  }, [currentProduct, defaultDef]);
+
   const [productName, setProductName] = useState<string>(
     currentProduct.name || currentProduct.productName || defaultDef.name
   );
   const [model, setModel] = useState<string>(
     currentProduct.model || currentProduct.sku || defaultDef.model
   );
-  const [basePrice, setBasePrice] = useState<number>(
-    Number(currentProduct.basePrice ?? currentProduct.price ?? defaultDef.basePrice)
-  );
+  const [productCost, setProductCost] = useState<number>(initialPricing.productCost);
+  const [profitAmount, setProfitAmount] = useState<number>(initialPricing.profitAmount);
   const [gstRate, setGstRate] = useState<number>(
-    Number(currentProduct.gstRate ?? currentProduct.gstPercent ?? 18)
+    Number(currentProduct.gstRate ?? currentProduct.gstPercent ?? initialPricing.gstRate ?? 18)
   );
   const [isActive, setIsActive] = useState<boolean>(
     currentProduct.active !== undefined
@@ -90,8 +94,10 @@ const VariantEditorCard: React.FC<VariantEditorCardProps> = ({
     if (product) {
       setProductName(product.name || product.productName || defaultDef.name);
       setModel(product.model || product.sku || defaultDef.model);
-      setBasePrice(Number(product.basePrice ?? product.price ?? defaultDef.basePrice));
-      setGstRate(Number(product.gstRate ?? product.gstPercent ?? 18));
+      const pPricing = getInitialCostAndProfit(product, { basePrice: defaultDef.basePrice });
+      setProductCost(pPricing.productCost);
+      setProfitAmount(pPricing.profitAmount);
+      setGstRate(Number(product.gstRate ?? product.gstPercent ?? pPricing.gstRate ?? 18));
       setIsActive(
         product.active !== undefined
           ? product.active
@@ -105,17 +111,10 @@ const VariantEditorCard: React.FC<VariantEditorCardProps> = ({
     }
   }, [product, defaultDef, selectedFile]);
 
-  // Derived calculations
-  const gstAmount = useMemo(() => {
-    const base = Number(basePrice) || 0;
-    const rate = Number(gstRate) || 0;
-    return Math.round((base * rate) / 100);
-  }, [basePrice, gstRate]);
-
-  const finalCustomerPrice = useMemo(() => {
-    const base = Number(basePrice) || 0;
-    return base + gstAmount;
-  }, [basePrice, gstAmount]);
+  // Derived canonical calculations: GST ONLY on Profit!
+  const pricingResult = useMemo(() => {
+    return calculateCostProfitPricing(productCost, profitAmount, gstRate);
+  }, [productCost, profitAmount, gstRate]);
 
   // Handle local file selection
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -167,8 +166,12 @@ const VariantEditorCard: React.FC<VariantEditorCardProps> = ({
       return;
     }
 
-    if (basePrice < 0) {
-      setFeedback({ type: 'error', message: 'Base price cannot be negative.' });
+    if (productCost < 0) {
+      setFeedback({ type: 'error', message: 'Product cost cannot be negative.' });
+      return;
+    }
+    if (profitAmount < 0) {
+      setFeedback({ type: 'error', message: 'Profit amount cannot be negative.' });
       return;
     }
 
@@ -192,13 +195,15 @@ const VariantEditorCard: React.FC<VariantEditorCardProps> = ({
         productType: 'HD Camera',
         subCategory: 'HD Camera',
         resolution: '2.4 MP',
-        basePrice: Number(basePrice),
-        price: Number(basePrice),
-        gstRate: Number(gstRate),
-        gstPercent: Number(gstRate),
-        gstAmount: gstAmount,
-        finalPrice: finalCustomerPrice,
-        finalCustomerPrice: finalCustomerPrice,
+        productCost: pricingResult.productCost,
+        profitAmount: pricingResult.profitAmount,
+        basePrice: pricingResult.productCost + pricingResult.profitAmount,
+        price: pricingResult.finalCustomerPrice,
+        gstRate: pricingResult.gstRate,
+        gstPercent: pricingResult.gstRate,
+        gstAmount: pricingResult.gstAmount,
+        finalPrice: pricingResult.finalCustomerPrice,
+        finalCustomerPrice: pricingResult.finalCustomerPrice,
         active: isActive,
         isActive: isActive,
         unitType: 'Per Piece'
@@ -436,21 +441,41 @@ const VariantEditorCard: React.FC<VariantEditorCardProps> = ({
             </div>
           </div>
 
-          {/* UNIT PRICE & GST RATE */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* COST, PROFIT & GST RATE */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                Unit Base Price (excl. GST)
+                Product Cost (₹)
               </label>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
                 <input
                   type="number"
                   min="0"
+                  step="0.01"
                   required
-                  value={basePrice}
+                  value={productCost}
                   disabled={!canEdit || isSaving}
-                  onChange={(e) => setBasePrice(Math.max(0, Number(e.target.value)))}
+                  onChange={(e) => setProductCost(Math.max(0, Number(e.target.value)))}
+                  className="w-full pl-7 pr-3 py-2 text-xs font-bold bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Profit Margin (₹)
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={profitAmount}
+                  disabled={!canEdit || isSaving}
+                  onChange={(e) => setProfitAmount(Math.max(0, Number(e.target.value)))}
                   className="w-full pl-7 pr-3 py-2 text-xs font-bold bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900"
                 />
               </div>
@@ -464,11 +489,10 @@ const VariantEditorCard: React.FC<VariantEditorCardProps> = ({
                 onChange={(e) => setGstRate(Number(e.target.value))}
                 className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 cursor-pointer"
               >
-                <option value={0}>0% (Tax Exempt)</option>
+                <option value={18}>18% (Standard on Profit)</option>
+                <option value={12}>12% (Telecom)</option>
                 <option value={5}>5% (Concessional)</option>
-                <option value={12}>12% (Hardware)</option>
-                <option value={18}>18% (Standard CCTV Hardware)</option>
-                <option value={28}>28% (Luxury Electronics)</option>
+                <option value={0}>0% (Tax Exempt)</option>
               </select>
             </div>
           </div>
@@ -478,13 +502,13 @@ const VariantEditorCard: React.FC<VariantEditorCardProps> = ({
             <div>
               <div className="text-[10px] text-slate-500 font-medium">Customer Invoicing Rate (App)</div>
               <div className="text-base font-black text-emerald-600 font-mono mt-0.5">
-                ₹{finalCustomerPrice.toLocaleString('en-IN')}
+                ₹{pricingResult.finalCustomerPrice.toLocaleString('en-IN')}
                 <span className="text-[10px] font-normal text-slate-400 ml-1">all incl.</span>
               </div>
             </div>
             <div className="text-right text-[10px] text-slate-500 space-y-0.5 font-mono">
-              <div>Base: ₹{basePrice.toLocaleString('en-IN')}</div>
-              <div>+ {gstRate}% GST: ₹{gstAmount.toLocaleString('en-IN')}</div>
+              <div>Cost: ₹{pricingResult.productCost.toLocaleString('en-IN')} + Profit: ₹{pricingResult.profitAmount.toLocaleString('en-IN')}</div>
+              <div>+ GST ({gstRate}% on Profit): ₹{pricingResult.gstAmount.toFixed(2)}</div>
             </div>
           </div>
         </div>

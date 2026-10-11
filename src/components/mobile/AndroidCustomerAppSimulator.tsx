@@ -15,6 +15,7 @@ import {
   CCTVBrandName
 } from '../../data/cctvCatalogPresets';
 import { subscribeToOrders, isDvrProduct, extractDvrChannels, extractDvrBrand } from '../../services/firestoreService';
+import { calculateCostProfitPricing, getInitialCostAndProfit } from '../../utils/pricingUtils';
 import { CANONICAL_DVR_PRESETS } from '../../data/recorderCatalogPresets';
 import { classifyRecorderType, getRecorderBrand, extractRecorderChannels } from '../../utils/recorderClassifier';
 import { CANONICAL_WIRE_CATALOG, findWireInLiveProducts } from '../../data/wireCatalogPresets';
@@ -1452,6 +1453,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
   const handleQuickSeedCctvCatalog = async () => {
     try {
       for (const item of RAW_PROTEQ_CCTV_MASTER_DEFINITIONS) {
+        const pricing = getInitialCostAndProfit(null, { basePrice: item.basePrice });
         await addProduct({
           productId: item.productId,
           name: item.name,
@@ -1468,13 +1470,16 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
           specification: item.specifications,
           specifications: item.specifications,
           description: item.description,
-          price: item.basePrice,
-          basePrice: item.basePrice,
+          productCost: pricing.productCost,
+          profitAmount: pricing.profitAmount,
+          basePrice: pricing.productCost + pricing.profitAmount,
+          price: pricing.finalCustomerPrice,
           unitType: item.unitType,
           gstRate: 18,
           gstPercent: 18,
-          finalPrice: Math.round(item.basePrice * 1.18),
-          finalCustomerPrice: Math.round(item.basePrice * 1.18),
+          gstAmount: pricing.gstAmount,
+          finalPrice: pricing.finalCustomerPrice,
+          finalCustomerPrice: pricing.finalCustomerPrice,
           imageUrl: item.imageUrl,
           active: true,
           isActive: true,
@@ -1566,6 +1571,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
   const handleQuickSeedMasterCatalog = async () => {
     try {
       for (const item of RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS) {
+        const pricing = getInitialCostAndProfit(null, { basePrice: item.basePrice });
         await addProduct({
           productId: item.productId,
           name: item.name,
@@ -1582,12 +1588,16 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
           specification: item.specifications,
           specifications: item.specifications,
           description: item.description,
-          price: item.basePrice,
-          basePrice: item.basePrice,
+          productCost: pricing.productCost,
+          profitAmount: pricing.profitAmount,
+          basePrice: pricing.productCost + pricing.profitAmount,
+          price: pricing.finalCustomerPrice,
           unitType: item.unitType,
           gstRate: 18,
           gstPercent: 18,
-          finalPrice: Math.round(item.basePrice * 1.18),
+          gstAmount: pricing.gstAmount,
+          finalPrice: pricing.finalCustomerPrice,
+          finalCustomerPrice: pricing.finalCustomerPrice,
           imageUrl: item.imageUrl,
           active: true,
           isActive: true,
@@ -1709,20 +1719,21 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
           p.id === 'cpplus-hd-camera-2.4mp-mic' ||
           (p.brand?.toLowerCase() === 'cp plus' && p.variant === 'Mic')
       );
-      const oldPrice = Number(micProd?.basePrice ?? micProd?.price ?? 1550);
+      const oldPrice = Number(micProd?.finalCustomerPrice ?? micProd?.basePrice ?? micProd?.price ?? 1550);
       const newBasePrice = Number(cpPlusSyncMicPrice) || 1650;
-      const gstRate = 18;
-      const gstAmount = Math.round((newBasePrice * gstRate) / 100);
-      const finalPrice = newBasePrice + gstAmount;
+      const initial = getInitialCostAndProfit(micProd, { basePrice: newBasePrice });
+      const pricing = calculateCostProfitPricing(initial.productCost, initial.profitAmount, 18);
 
       await updateProduct('cpplus-hd-camera-2.4mp-mic', {
-        basePrice: newBasePrice,
-        price: newBasePrice,
-        gstRate,
-        gstPercent: gstRate,
-        gstAmount,
-        finalPrice,
-        finalCustomerPrice: finalPrice,
+        productCost: pricing.productCost,
+        profitAmount: pricing.profitAmount,
+        basePrice: pricing.productCost + pricing.profitAmount,
+        price: pricing.finalCustomerPrice,
+        gstRate: 18,
+        gstPercent: 18,
+        gstAmount: pricing.gstAmount,
+        finalPrice: pricing.finalCustomerPrice,
+        finalCustomerPrice: pricing.finalCustomerPrice,
         imageUrl: cpPlusSyncMicImage.trim()
       });
 
@@ -1783,21 +1794,22 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
 
       const targetId = targetDef.productId;
       const targetProd = products.find((p) => p.id === targetId || p.productId === targetId);
-      const oldPrice = Number(targetProd?.basePrice ?? targetProd?.price ?? targetDef.basePrice);
+      const oldPrice = Number(targetProd?.finalCustomerPrice ?? targetProd?.basePrice ?? targetProd?.price ?? targetDef.basePrice);
       const newBasePrice = Number(ffSyncPrice) || targetDef.basePrice;
-      const gstRate = 18;
-      const gstAmount = Math.round((newBasePrice * gstRate) / 100);
-      const finalPrice = newBasePrice + gstAmount;
+      const initial = getInitialCostAndProfit(targetProd, { basePrice: newBasePrice });
+      const pricing = calculateCostProfitPricing(initial.productCost, initial.profitAmount, 18);
 
       // Update target product in Firestore
       await updateProduct(targetId, {
-        basePrice: newBasePrice,
-        price: newBasePrice,
-        gstRate,
-        gstPercent: gstRate,
-        gstAmount,
-        finalPrice,
-        finalCustomerPrice: finalPrice,
+        productCost: pricing.productCost,
+        profitAmount: pricing.profitAmount,
+        basePrice: pricing.productCost + pricing.profitAmount,
+        price: pricing.finalCustomerPrice,
+        gstRate: 18,
+        gstPercent: 18,
+        gstAmount: pricing.gstAmount,
+        finalPrice: pricing.finalCustomerPrice,
+        finalCustomerPrice: pricing.finalCustomerPrice,
         imageUrl: ffSyncImage.trim() || targetDef.imageUrl
       });
 
@@ -4762,7 +4774,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                     </div>
                     <div className="text-right">
                       <span className="font-mono font-bold text-slate-900 block">₹{cctvCameraItem.basePrice ?? cctvCameraItem.price ?? 0}</span>
-                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvCameraItem.finalCustomerPrice ?? Math.round((cctvCameraItem.basePrice ?? 0) * 1.18)}</span>
+                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvCameraItem.finalCustomerPrice ?? cctvCameraItem.finalPrice ?? cctvCameraItem.basePrice ?? 0}</span>
                     </div>
                   </div>
 
@@ -4773,7 +4785,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                     </div>
                     <div className="text-right">
                       <span className="font-mono font-bold text-slate-900 block">₹{cctvDvrItem.basePrice ?? cctvDvrItem.price ?? 0}</span>
-                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvDvrItem.finalCustomerPrice ?? Math.round((cctvDvrItem.basePrice ?? 0) * 1.18)}</span>
+                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvDvrItem.finalCustomerPrice ?? cctvDvrItem.finalPrice ?? cctvDvrItem.basePrice ?? 0}</span>
                     </div>
                   </div>
 
@@ -4784,7 +4796,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                     </div>
                     <div className="text-right">
                       <span className="font-mono font-bold text-slate-900 block">₹{cctvWireItem.basePrice ?? cctvWireItem.price ?? 0} / m</span>
-                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvWireItem.finalCustomerPrice ?? Math.round((cctvWireItem.basePrice ?? 0) * 1.18)}</span>
+                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvWireItem.finalCustomerPrice ?? cctvWireItem.finalPrice ?? cctvWireItem.basePrice ?? 0}</span>
                     </div>
                   </div>
 
@@ -4795,7 +4807,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                     </div>
                     <div className="text-right">
                       <span className="font-mono font-bold text-slate-900 block">₹{cctvPowerSupplyItem.basePrice ?? cctvPowerSupplyItem.price ?? 0}</span>
-                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvPowerSupplyItem.finalCustomerPrice ?? Math.round((cctvPowerSupplyItem.basePrice ?? 0) * 1.18)}</span>
+                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvPowerSupplyItem.finalCustomerPrice ?? cctvPowerSupplyItem.finalPrice ?? cctvPowerSupplyItem.basePrice ?? 0}</span>
                     </div>
                   </div>
 
@@ -4806,7 +4818,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                     </div>
                     <div className="text-right">
                       <span className="font-mono font-bold text-slate-900 block">₹{cctvHddItem.basePrice ?? cctvHddItem.price ?? 0}</span>
-                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvHddItem.finalCustomerPrice ?? Math.round((cctvHddItem.basePrice ?? 0) * 1.18)}</span>
+                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvHddItem.finalCustomerPrice ?? cctvHddItem.finalPrice ?? cctvHddItem.basePrice ?? 0}</span>
                     </div>
                   </div>
 
@@ -4817,7 +4829,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                     </div>
                     <div className="text-right">
                       <span className="font-mono font-bold text-slate-900 block">₹{cctvInstallationItem.basePrice ?? cctvInstallationItem.price ?? 0}</span>
-                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvInstallationItem.finalCustomerPrice ?? Math.round((cctvInstallationItem.basePrice ?? 0) * 1.18)}</span>
+                      <span className="text-[10px] text-slate-500 font-mono">Incl. GST: ₹{cctvInstallationItem.finalCustomerPrice ?? cctvInstallationItem.finalPrice ?? cctvInstallationItem.basePrice ?? 0}</span>
                     </div>
                   </div>
                 </div>
@@ -4863,13 +4875,20 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                     type="button"
                     onClick={async () => {
                       try {
+                        const rawCost = Number(quickEditBasePrice);
+                        const rawProfit = outdoorUnitItem.profitAmount !== undefined ? Number(outdoorUnitItem.profitAmount) : 0;
+                        const gstRate = Number(outdoorUnitItem.gstRate ?? outdoorUnitItem.gstPercent ?? 18);
+                        const pricing = calculateCostProfitPricing(rawCost, rawProfit, gstRate);
                         await updateProduct(outdoorUnitItem.id, {
-                          price: quickEditBasePrice,
-                          basePrice: quickEditBasePrice,
-                          finalPrice: Math.round(quickEditBasePrice * 1.18),
-                          finalCustomerPrice: Math.round(quickEditBasePrice * 1.18)
+                          productCost: pricing.productCost,
+                          profitAmount: pricing.profitAmount,
+                          basePrice: pricing.productCost + pricing.profitAmount,
+                          price: pricing.finalCustomerPrice,
+                          gstAmount: pricing.gstAmount,
+                          finalPrice: pricing.finalCustomerPrice,
+                          finalCustomerPrice: pricing.finalCustomerPrice
                         });
-                        addToast('success', 'Price Updated in Firestore', `Outdoor unit price set to ₹${quickEditBasePrice}`);
+                        addToast('success', 'Price Updated in Firestore', `Outdoor unit price set to ₹${pricing.finalCustomerPrice}`);
                       } catch (e: any) {
                         addToast('error', 'Update Failed', e?.message || 'Error updating price');
                       }
@@ -5204,8 +5223,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                       const basePrice = Number(effectiveProd.basePrice ?? effectiveProd.price ?? def.basePrice);
                       const gstRate = Number(effectiveProd.gstRate ?? effectiveProd.gstPercent ?? 18);
                       const finalPrice =
-                        Number(effectiveProd.finalCustomerPrice ?? effectiveProd.finalPrice) ||
-                        Math.round(basePrice + (basePrice * gstRate) / 100);
+                        Number(effectiveProd.finalCustomerPrice ?? effectiveProd.finalPrice ?? basePrice);
                       const img = effectiveProd.imageUrl || def.imageUrl;
 
                       return (
@@ -5263,7 +5281,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                         className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono font-bold focus:outline-none focus:border-purple-400"
                       />
                       <div className="text-[9px] text-slate-500 mt-1">
-                        Invoicing total: ₹{Math.round(cpPlusSyncMicPrice * 1.18).toLocaleString('en-IN')} (incl. 18% GST)
+                        Invoicing total: ₹{Number(cpPlusSyncMicPrice).toLocaleString('en-IN')} (Customer Price)
                       </div>
                     </div>
 
@@ -5601,7 +5619,7 @@ export const AndroidCustomerAppSimulator: React.FC<AndroidCustomerAppSimulatorPr
                         className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono font-bold focus:outline-none focus:border-emerald-400"
                       />
                       <div className="text-[9px] text-slate-500 mt-1">
-                        Invoicing total: ₹{Math.round(ffSyncPrice * 1.18).toLocaleString('en-IN')} (incl. 18% GST)
+                        Invoicing total: ₹{Number(ffSyncPrice).toLocaleString('en-IN')} (Customer Price)
                       </div>
                     </div>
 

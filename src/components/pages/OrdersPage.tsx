@@ -6,6 +6,7 @@ import { Order, OrderStatus, ProductCategory, Payment, PaymentMode, Technician }
 import { isOrderDeleted } from '../../services/deletedOrdersStore';
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
+import { ModifyOrderModal } from '../orders/ModifyOrderModal';
 import { formatAnyDate, formatAnyDateTime, parseAnyDate } from '../../utils/dateUtils';
 import {
   ShoppingBag,
@@ -32,6 +33,7 @@ import {
   AlertTriangle,
   RotateCcw,
   Edit2,
+  Edit3,
   Trash2,
   Info,
   Check,
@@ -167,6 +169,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     ordersListenerError,
     createOrder,
     updateOrderStatus,
+    modifyOrder,
     assignOrderTechnician,
     unassignOrderTechnician,
     deleteOrder,
@@ -378,6 +381,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
 
   // Modals state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isModifyOrderModalOpen, setIsModifyOrderModalOpen] = useState(false);
+  const [isModifyingOrder, setIsModifyingOrder] = useState(false);
   const [isAssignTechModalOpen, setIsAssignTechModalOpen] = useState(false);
   const [isUnassignTechModalOpen, setIsUnassignTechModalOpen] = useState(false);
   const [unassignReason, setUnassignReason] = useState<string>('');
@@ -1634,6 +1639,31 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                     </select>
                   </div>
                 )}
+                {hasPermission('orders', 'edit') && (
+                  <button
+                    id={`btn-detail-modify-order-${activeOrderForDetail.id}`}
+                    onClick={() => setIsModifyOrderModalOpen(true)}
+                    disabled={
+                      activeOrderForDetail.status === 'Completed' ||
+                      activeOrderForDetail.status === 'Cancelled'
+                    }
+                    title={
+                      activeOrderForDetail.status === 'Completed'
+                        ? 'Installation Completed orders are read-only'
+                        : activeOrderForDetail.status === 'Cancelled'
+                        ? 'Cancelled orders cannot be modified'
+                        : 'Modify Order (Hardware, Services & Quantities)'
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                      activeOrderForDetail.status === 'Completed' || activeOrderForDetail.status === 'Cancelled'
+                        ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-60'
+                        : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border-blue-200 shadow-2xs'
+                    }`}
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Modify Order
+                  </button>
+                )}
                 {effectiveIsSuperAdmin && (
                   <button
                     id={`btn-detail-delete-order-${activeOrderForDetail.id}`}
@@ -1816,7 +1846,21 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                 <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
                   <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 font-bold text-xs text-slate-900 flex items-center justify-between">
                     <span>Ordered Hardware & Service Items</span>
-                    <span className="text-[11px] font-normal text-slate-500">Itemized billing specification</span>
+                    <div className="flex items-center gap-3">
+                      <span className="text-[11px] font-normal text-slate-500">Itemized billing specification</span>
+                      {hasPermission('orders', 'edit') &&
+                        activeOrderForDetail.status !== 'Completed' &&
+                        activeOrderForDetail.status !== 'Cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() => setIsModifyOrderModalOpen(true)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Modify Items
+                          </button>
+                        )}
+                    </div>
                   </div>
                   <div className="p-4">
                     <table className="w-full text-left text-xs">
@@ -2098,6 +2142,72 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                     </div>
                   ))}
                 </div>
+
+                {/* Itemized Modification History */}
+                {Array.isArray(activeOrderForDetail.modificationHistory) && activeOrderForDetail.modificationHistory.length > 0 && (
+                  <div className="space-y-3 pt-3 border-t border-slate-200">
+                    <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-blue-600" />
+                      Itemized Modification History ({activeOrderForDetail.modificationHistory.length})
+                    </h4>
+                    <div className="space-y-2.5">
+                      {activeOrderForDetail.modificationHistory.map((mod, mIdx) => (
+                        <div key={mod.id || mIdx} className="p-3 bg-white border border-slate-200 rounded-xl space-y-2 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="font-bold text-slate-900">Modified by {mod.modifiedBy}</span>
+                              {mod.reason && <p className="text-[11px] text-slate-600 mt-0.5 italic">"{mod.reason}"</p>}
+                            </div>
+                            <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                              {formatAnyDateTime(mod.timestamp)}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] pt-1 border-t border-slate-100">
+                            <div>
+                              <span className="text-slate-400">Old Total: </span>
+                              <strong className="text-slate-700 font-mono">₹{mod.oldGrandTotal.toLocaleString('en-IN')}</strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400">New Total: </span>
+                              <strong className="text-slate-900 font-mono">₹{mod.newGrandTotal.toLocaleString('en-IN')}</strong>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              mod.differenceType === 'EXTRA_PAYABLE'
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                : mod.differenceType === 'REFUND_DUE'
+                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}>
+                              {mod.differenceType === 'EXTRA_PAYABLE' ? `+₹${mod.paymentDifference.toLocaleString('en-IN')} Extra Payable` : (mod.differenceType === 'REFUND_DUE' ? `-₹${Math.abs(mod.paymentDifference).toLocaleString('en-IN')} Refund Due` : 'Price Neutral')}
+                            </span>
+                          </div>
+
+                          {/* Items delta badges */}
+                          {Boolean(mod.itemsAdded?.length || mod.itemsRemoved?.length || mod.quantityChanges?.length) && (
+                            <div className="flex flex-wrap gap-1.5 pt-1 text-[10px]">
+                              {(mod.itemsAdded || []).map((ai, aIdx) => (
+                                <span key={aIdx} className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded">
+                                  + {ai.quantity}x {ai.name || ai.productName}
+                                </span>
+                              ))}
+                              {(mod.quantityChanges || []).map((qc, qIdx) => (
+                                <span key={qIdx} className="px-1.5 py-0.5 bg-blue-50 text-blue-700 border border-blue-200 rounded">
+                                  {qc.name}: {qc.oldQty} → {qc.newQty}
+                                </span>
+                              ))}
+                              {(mod.itemsRemoved || []).map((ri, rIdx) => (
+                                <span key={rIdx} className="px-1.5 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded">
+                                  - {ri.name || ri.productName}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -3099,6 +3209,27 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             </div>
           </div>
         </Modal>
+      )}
+
+      {/* MODIFY ORDER MODAL */}
+      {isModifyOrderModalOpen && activeOrderForDetail && (
+        <ModifyOrderModal
+          isOpen={isModifyOrderModalOpen}
+          onClose={() => setIsModifyOrderModalOpen(false)}
+          order={activeOrderForDetail}
+          catalogProducts={products}
+          catalogServices={services}
+          isSaving={isModifyingOrder}
+          onSave={async (params) => {
+            setIsModifyingOrder(true);
+            try {
+              const updated = await modifyOrder(params);
+              setActiveOrderForDetail(updated);
+            } finally {
+              setIsModifyingOrder(false);
+            }
+          }}
+        />
       )}
     </div>
   );

@@ -3,6 +3,7 @@ import {
   Product, 
   ServiceItem, 
   Order, 
+  OrderItem,
   Customer, 
   CustomerActivity,
   CustomerAccountStatus,
@@ -124,6 +125,7 @@ import {
   apiAssignOrderTechnician,
   apiUpdateOrderStatus,
   apiUpdateOrderPayment,
+  apiModifyOrder,
   apiDeleteOrder,
   apiBulkDeleteOrders,
   apiFetchOrders,
@@ -276,6 +278,7 @@ interface AdminDataContextType {
   orders: Order[];
   createOrder: (orderData: Omit<Order, 'id' | 'bookingDate' | 'history'>) => Promise<void>;
   updateOrderStatus: (orderId: string, status: Order['status']) => Promise<void>;
+  modifyOrder: (params: { orderId: string; items: OrderItem[]; reason?: string }) => Promise<Order>;
   assignOrderTechnician: (orderId: string, technicianId: string, technicianName?: string, reason?: string) => Promise<void>;
   unassignOrderTechnician: (orderId: string, reason?: string) => Promise<void>;
   deleteOrder: (orderId: string, reason?: string) => Promise<void>;
@@ -751,25 +754,46 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
   ): Promise<Product> => {
     const generatedId = (productData as any).productId || (productData as any).id || `PRD-${Math.floor(100 + Math.random() * 900)}`;
 
-    // Validate numeric pricing fields (no negative values, no undeclared base)
-    const rawCost = productData.productCost !== undefined 
-      ? Number(productData.productCost) 
-      : Number((productData as any).basePrice ?? productData.price ?? 0);
-    const rawProfit = productData.profitAmount !== undefined 
-      ? Number(productData.profitAmount) 
-      : 0;
-    const rawGst = Number(productData.gstRate ?? productData.gstPercent ?? 18);
+    // Canonical Cost + Profit Pricing Logic:
+    let productCost: number;
+    let profitAmount: number;
+    const gstRate = Math.max(0, Number(productData.gstRate ?? productData.gstPercent ?? 18) || 18);
+    let gstAmount: number;
+    let finalCustomerPrice: number;
+    let basePrice: number;
 
-    const productCost = Math.max(0, !isNaN(rawCost) ? rawCost : 0);
-    const profitAmount = Math.max(0, !isNaN(rawProfit) ? rawProfit : 0);
-    const gstRate = Math.max(0, !isNaN(rawGst) ? rawGst : 18);
+    const hasExplicitCost = productData.productCost !== undefined && !isNaN(Number(productData.productCost));
+    const hasExplicitProfit = productData.profitAmount !== undefined && !isNaN(Number(productData.profitAmount));
+    const hasExplicitFinalPrice = productData.finalCustomerPrice !== undefined && !isNaN(Number(productData.finalCustomerPrice)) && Number(productData.finalCustomerPrice) > 0;
 
-    // Canonical Cost + Profit Formula:
-    // gstAmount = profitAmount * 0.18 (strictly on profit only)
-    // finalCustomerPrice = productCost + profitAmount + gstAmount
-    const gstAmount = Number(((profitAmount * gstRate) / 100).toFixed(2));
-    const finalCustomerPrice = Number((productCost + profitAmount + gstAmount).toFixed(2));
-    const basePrice = productCost + profitAmount;
+    if (hasExplicitCost && hasExplicitProfit) {
+      productCost = Math.max(0, Number(productData.productCost));
+      profitAmount = Math.max(0, Number(productData.profitAmount));
+      gstAmount = Number(((profitAmount * gstRate) / 100).toFixed(2));
+      finalCustomerPrice = Number((productCost + profitAmount + gstAmount).toFixed(2));
+      basePrice = productCost + profitAmount;
+    } else if (hasExplicitFinalPrice) {
+      finalCustomerPrice = Number(productData.finalCustomerPrice);
+      productCost = hasExplicitCost ? Math.max(0, Number(productData.productCost)) : finalCustomerPrice;
+      profitAmount = hasExplicitProfit 
+        ? Math.max(0, Number(productData.profitAmount)) 
+        : (productData.profitAmount !== undefined && !isNaN(Number(productData.profitAmount)) 
+            ? Number(productData.profitAmount) 
+            : (hasExplicitCost && finalCustomerPrice > productCost 
+                ? Math.round(((finalCustomerPrice - productCost) / (1 + gstRate / 100)) * 100) / 100 
+                : 0));
+      gstAmount = productData.gstAmount !== undefined && !isNaN(Number(productData.gstAmount))
+        ? Number(productData.gstAmount)
+        : Number(((profitAmount * gstRate) / 100).toFixed(2));
+      basePrice = productCost + profitAmount;
+    } else {
+      const rawBase = Number((productData as any).basePrice ?? productData.price ?? 0);
+      productCost = Math.max(0, rawBase);
+      profitAmount = 0;
+      gstAmount = 0;
+      finalCustomerPrice = productCost;
+      basePrice = productCost;
+    }
 
     let finalImageUrl = productData.imageUrl || '';
     if (imageFile) {
@@ -961,26 +985,55 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
             canonicalSubCategory = cctvType;
           }
 
-          // Canonical Cost + Profit Pricing Calculation (GST strictly on profit only)
-          // Validate numeric pricing fields before calculation
-          const rawCost = updates.productCost !== undefined 
-            ? Number(updates.productCost) 
-            : (p.productCost !== undefined ? Number(p.productCost) : Number(p.basePrice ?? p.price ?? 0));
-          const rawProfit = updates.profitAmount !== undefined 
-            ? Number(updates.profitAmount) 
-            : (p.profitAmount !== undefined ? Number(p.profitAmount) : 0);
-          const rawGst = updates.gstRate !== undefined 
-            ? Number(updates.gstRate) 
-            : (updates.gstPercent !== undefined ? Number(updates.gstPercent) : Number(p.gstRate ?? p.gstPercent ?? 18));
+          // Determine if this is an explicit pricing edit:
+          const isPriceEdit = updates.productCost !== undefined || updates.profitAmount !== undefined;
 
-          const productCost = Math.max(0, !isNaN(rawCost) ? rawCost : 0);
-          const profitAmount = Math.max(0, !isNaN(rawProfit) ? rawProfit : 0);
-          const gstRate = Math.max(0, !isNaN(rawGst) ? rawGst : 18);
+          let productCost: number;
+          let profitAmount: number;
+          let gstRate: number;
+          let gstAmount: number;
+          let calculatedFinalPrice: number;
+          let calculatedBasePrice: number;
 
-          // Formula: gstAmount = profitAmount * (gstRate / 100); finalCustomerPrice = productCost + profitAmount + gstAmount
-          const calculatedGstAmount = Number(((profitAmount * gstRate) / 100).toFixed(2));
-          const calculatedFinalPrice = Number((productCost + profitAmount + calculatedGstAmount).toFixed(2));
-          const calculatedBasePrice = productCost + profitAmount;
+          if (isPriceEdit) {
+            // Explicit pricing edit: use updated values or preserve existing product's values
+            // NEVER default missing profitAmount to 0 for an existing product!
+            const rawCost = updates.productCost !== undefined
+              ? Number(updates.productCost)
+              : (p.productCost !== undefined ? Number(p.productCost) : Number(p.finalCustomerPrice ?? p.price ?? 0));
+            const existingFinal = Number(p.finalCustomerPrice ?? p.price ?? 0);
+            const rawProfit = updates.profitAmount !== undefined
+              ? Number(updates.profitAmount)
+              : (p.profitAmount !== undefined && !isNaN(Number(p.profitAmount))
+                  ? Number(p.profitAmount)
+                  : (existingFinal > rawCost
+                      ? Math.round(((existingFinal - rawCost) / (1 + (Number(p.gstRate ?? p.gstPercent ?? 18) / 100))) * 100) / 100
+                      : 0));
+            const rawGst = updates.gstRate !== undefined
+              ? Number(updates.gstRate)
+              : (updates.gstPercent !== undefined ? Number(updates.gstPercent) : Number(p.gstRate ?? p.gstPercent ?? 18));
+
+            productCost = Math.max(0, !isNaN(rawCost) ? rawCost : 0);
+            profitAmount = Math.max(0, !isNaN(rawProfit) ? rawProfit : 0);
+            gstRate = Math.max(0, !isNaN(rawGst) ? rawGst : 18);
+
+            gstAmount = Number(((profitAmount * gstRate) / 100).toFixed(2));
+            calculatedFinalPrice = Number((productCost + profitAmount + gstAmount).toFixed(2));
+            calculatedBasePrice = productCost + profitAmount;
+          } else {
+            // Non-price edit: NEVER recalculate price!
+            // Strictly PRESERVE existing productCost, profitAmount, gstAmount, and finalCustomerPrice
+            productCost = p.productCost !== undefined ? Number(p.productCost) : Number(p.finalCustomerPrice ?? p.price ?? 0);
+            profitAmount = p.profitAmount !== undefined 
+              ? Number(p.profitAmount) 
+              : (p.finalCustomerPrice && p.productCost && Number(p.finalCustomerPrice) > Number(p.productCost)
+                  ? Math.round(((Number(p.finalCustomerPrice) - Number(p.productCost)) / (1 + (Number(p.gstRate ?? p.gstPercent ?? 18) / 100))) * 100) / 100
+                  : 0);
+            gstRate = Number(p.gstRate ?? p.gstPercent ?? 18);
+            gstAmount = p.gstAmount !== undefined ? Number(p.gstAmount) : Number(((profitAmount * gstRate) / 100).toFixed(2));
+            calculatedFinalPrice = Number(p.finalCustomerPrice ?? p.finalPrice ?? p.price ?? (productCost + profitAmount + gstAmount));
+            calculatedBasePrice = p.basePrice !== undefined ? Number(p.basePrice) : (productCost + profitAmount);
+          }
 
           const updatedChannels = updates.channels !== undefined ? updates.channels : ((p as any).channels || extractDvrChannels(p) || '');
 
@@ -1013,7 +1066,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
             unitType: updates.unitType !== undefined ? updates.unitType : (p.unitType || 'Per Piece'),
             gstPercent: gstRate,
             gstRate: gstRate,
-            gstAmount: calculatedGstAmount,
+            gstAmount: gstAmount,
             finalPrice: calculatedFinalPrice,
             finalCustomerPrice: calculatedFinalPrice,
             imageUrl: finalImageUrl !== undefined ? finalImageUrl : p.imageUrl,
@@ -1114,17 +1167,37 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
       return saved;
     } else {
       // If product was not in local array yet, construct and persist directly to Firestore
-      const rawCost = updates.productCost !== undefined ? Number(updates.productCost) : Number(updates.basePrice ?? updates.price ?? 0);
-      const rawProfit = updates.profitAmount !== undefined ? Number(updates.profitAmount) : 0;
-      const rawGst = Number(updates.gstRate ?? updates.gstPercent ?? 18);
+      const hasExplicitCost = updates.productCost !== undefined && !isNaN(Number(updates.productCost));
+      const hasExplicitProfit = updates.profitAmount !== undefined && !isNaN(Number(updates.profitAmount));
+      const hasExplicitFinal = updates.finalCustomerPrice !== undefined && !isNaN(Number(updates.finalCustomerPrice)) && Number(updates.finalCustomerPrice) > 0;
+      const gstRate = Math.max(0, Number(updates.gstRate ?? updates.gstPercent ?? 18) || 18);
 
-      const productCost = Math.max(0, !isNaN(rawCost) ? rawCost : 0);
-      const profitAmount = Math.max(0, !isNaN(rawProfit) ? rawProfit : 0);
-      const gstRate = Math.max(0, !isNaN(rawGst) ? rawGst : 18);
+      let productCost: number;
+      let profitAmount: number;
+      let gstAmount: number;
+      let finalCustomerPrice: number;
+      let basePrice: number;
 
-      const gstAmount = Number(((profitAmount * gstRate) / 100).toFixed(2));
-      const finalCustomerPrice = Number((productCost + profitAmount + gstAmount).toFixed(2));
-      const basePrice = productCost + profitAmount;
+      if (hasExplicitCost && hasExplicitProfit) {
+        productCost = Math.max(0, Number(updates.productCost));
+        profitAmount = Math.max(0, Number(updates.profitAmount));
+        gstAmount = Number(((profitAmount * gstRate) / 100).toFixed(2));
+        finalCustomerPrice = Number((productCost + profitAmount + gstAmount).toFixed(2));
+        basePrice = productCost + profitAmount;
+      } else if (hasExplicitFinal) {
+        finalCustomerPrice = Number(updates.finalCustomerPrice);
+        productCost = hasExplicitCost ? Math.max(0, Number(updates.productCost)) : finalCustomerPrice;
+        profitAmount = hasExplicitProfit ? Math.max(0, Number(updates.profitAmount)) : 0;
+        gstAmount = Number(((profitAmount * gstRate) / 100).toFixed(2));
+        basePrice = productCost + profitAmount;
+      } else {
+        const rawBase = Number(updates.basePrice ?? updates.price ?? 0);
+        productCost = Math.max(0, rawBase);
+        profitAmount = 0;
+        gstAmount = 0;
+        finalCustomerPrice = productCost;
+        basePrice = productCost;
+      }
 
       const newProd: Partial<Product> = {
         id,
@@ -1706,6 +1779,47 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         addToast('error', 'Status Update Failed', e?.message || 'Failed to update order status via API');
       }
     }
+  };
+
+  const modifyOrder = async (params: { orderId: string; items: OrderItem[]; reason?: string }): Promise<Order> => {
+    const { orderId, items, reason } = params;
+    const existingOrder = orders.find((o) => o.id === orderId);
+    if (!existingOrder) {
+      throw new Error(`Order #${orderId} not found in database.`);
+    }
+
+    const currentStatus = String(existingOrder.status || '').toLowerCase();
+    if (
+      currentStatus === 'completed' ||
+      currentStatus === 'installation completed' ||
+      currentStatus === 'installation_completed' ||
+      currentStatus === 'closed' ||
+      currentStatus === 'cancelled' ||
+      currentStatus === 'canceled'
+    ) {
+      throw new Error(`Order #${orderId} is ${existingOrder.status} and is read-only. Completed or cancelled orders cannot be modified.`);
+    }
+
+    console.log(`[AdminDataContext] Dispatching order modification for ${orderId}...`, {
+      itemsCount: items.length,
+      reason
+    });
+
+    const res = await apiModifyOrder({
+      orderId,
+      items,
+      reason
+    });
+
+    if (res.order) {
+      setOrders((prev) =>
+        prev.map((ord) => (ord.id === orderId ? { ...ord, ...res.order } : ord))
+      );
+    }
+
+    addToast('success', 'Order Modified', `Order #${orderId} items and totals successfully updated.`);
+    await refreshOrders().catch(console.warn);
+    return res.order || existingOrder;
   };
 
   // Financial calculations helper
@@ -4395,6 +4509,7 @@ export const AdminDataProvider: React.FC<{ children: ReactNode }> = ({ children 
         ordersListenerError,
         createOrder,
         updateOrderStatus,
+        modifyOrder,
         assignOrderTechnician,
         unassignOrderTechnician,
         deleteOrder,

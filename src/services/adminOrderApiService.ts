@@ -89,7 +89,8 @@ const ADMIN_MUTATION_ENDPOINTS = new Set([
   '/api/admin/orders/assign-technician',
   '/api/admin/orders/payment',
   '/api/admin/orders/delete',
-  '/api/admin/orders/bulk-delete'
+  '/api/admin/orders/bulk-delete',
+  '/api/admin/orders/modify'
 ]);
 
 /**
@@ -167,6 +168,20 @@ async function callOrderApi<T>(endpointPath: string, body?: Record<string, any>,
     }
   }
 
+  // If production backend returned HTTP 404 or >= 500, try local backend fallback
+  if (!response.ok && (response.status === 404 || response.status >= 500) && activeUrl.startsWith('http') && typeof window !== 'undefined') {
+    console.warn(`[AdminOrderApi] Production backend returned HTTP ${response.status}. Attempting local backend fallback for ${cleanPath}...`);
+    try {
+      const localRes = await fetch(cleanPath, fetchOptions);
+      if (localRes.ok) {
+        response = localRes;
+        activeUrl = cleanPath;
+      }
+    } catch {
+      // Continue with original response
+    }
+  }
+
   const responseText = await response.text();
   let responseData: any;
   try {
@@ -212,6 +227,26 @@ export async function apiUpdateOrderStatus(params: UpdateOrderStatusApiParams): 
  */
 export async function apiUpdateOrderPayment(params: UpdateOrderPaymentApiParams): Promise<OrderApiResponse> {
   return callOrderApi<OrderApiResponse>('/api/admin/orders/payment', params);
+}
+
+export interface ModifyOrderApiParams {
+  orderId: string;
+  items: any[];
+  reason?: string;
+}
+
+export interface ModifyOrderApiResponse extends OrderApiResponse {
+  modification?: any;
+  order?: Order;
+}
+
+/**
+  * Modify order items and quantities via Cloud Run API.
+  * Server-side Firebase Admin SDK executes recalculation and records modification audit history.
+  */
+export async function apiModifyOrder(params: ModifyOrderApiParams): Promise<ModifyOrderApiResponse> {
+  console.log('[AdminOrderApi] Calling apiModifyOrder:', params);
+  return callOrderApi<ModifyOrderApiResponse>('/api/admin/orders/modify', params);
 }
 
 export interface DeleteOrderApiParams {

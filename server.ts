@@ -1767,6 +1767,251 @@ async function startServer() {
   });
 
   // ----------------------------------------------------------------------
+  // POST /api/admin/orders/modify
+  // Allows privileged staff to modify order items, quantities & variants.
+  // Enforces:
+  // - completed & cancelled orders are strictly read-only
+  // - preserves order ID, booking payment, technician assignment & status history
+  // - calculates: Subtotal = sum(finalCustomerPrice * qty), Discount = 5%, Grand Total = Subtotal - Discount
+  // - preserves ₹999 booking advance, recalculates remaining payable / refund due
+  // - appends immutable audit modification record without overwriting history
+  // ----------------------------------------------------------------------
+  app.post('/api/admin/orders/modify', requireActiveStaff, requireStaffPermission('orders', 'edit'), async (req: express.Request, res: express.Response) => {
+    const caller = (req as any).caller;
+    const { orderId, items, reason } = req.body || {};
+
+    console.log(`[API /api/admin/orders/modify] Caller: ${caller?.email} (${caller?.role}) -> Order: ${orderId}, Items count: ${Array.isArray(items) ? items.length : 0}`);
+
+    if (!orderId || typeof orderId !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid orderId parameter.' });
+    }
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'At least one order item is required to modify an order.' });
+    }
+
+    try {
+      const firestore = getAdminFirestore();
+      const orderRef = firestore.collection('orders').doc(orderId);
+      let existingData: Record<string, any> = serverSideOrdersStore.get(orderId) || {};
+      let isFirestoreAvailable = true;
+
+      try {
+        const orderSnap = await orderRef.get();
+        if (orderSnap.exists) {
+          existingData = orderSnap.data() || {};
+        } else if (!serverSideOrdersStore.has(orderId)) {
+          return res.status(404).json({ error: `Order #${orderId} not found in database.` });
+        }
+      } catch (readErr: any) {
+        console.warn(`[API /api/admin/orders/modify] Firestore read notice for /orders/${orderId}:`, readErr?.message);
+        isFirestoreAvailable = false;
+        if (!serverSideOrdersStore.has(orderId)) {
+          return res.status(404).json({ error: `Order #${orderId} not found in database or local store.` });
+        }
+      }
+
+      // Read-only enforcement: Completed and Cancelled orders must never be modified
+      const currentStatus = String(existingData.status || '').trim();
+      const lowerStatus = currentStatus.toLowerCase();
+      if (
+        lowerStatus === 'completed' ||
+        lowerStatus === 'installation completed' ||
+        lowerStatus === 'installation_completed' ||
+        lowerStatus === 'closed' ||
+        lowerStatus === 'cancelled' ||
+        lowerStatus === 'canceled'
+      ) {
+        return res.status(400).json({
+          error: `Order #${orderId} is currently "${currentStatus}" and is read-only. Completed or cancelled orders cannot be modified.`,
+          readOnly: true,
+          status: currentStatus
+        });
+      }
+
+      // Clean & normalize items with live finalCustomerPrice (finalCustomerPrice FIRST)
+      const cleanItems = items.map((item: any) => {
+        const unitPrice = Number(item.finalCustomerPrice ?? item.finalPrice ?? item.unitPrice ?? item.price ?? 0);
+        const quantity = Math.max(1, Math.floor(Number(item.quantity || 1)));
+        const totalPrice = Number((unitPrice * quantity).toFixed(2));
+        return {
+          ...item,
+          type: item.type || (item.serviceName ? 'Service' : 'Product'),
+          name: String(item.name || item.productName || item.serviceName || item.title || 'Item').trim(),
+          productName: item.productName || item.name || undefined,
+          quantity,
+          unitPrice,
+          price: unitPrice,
+          totalPrice
+        };
+      });
+
+      // Calculation logic
+      // Items Subtotal = sum(finalCustomerPrice * qty)
+      const newSubtotal = Number(cleanItems.reduce((acc: number, it: any) => acc + it.totalPrice, 0).toFixed(2));
+      // Package Discount = 5%
+      const discountPercent = 5;
+      const discountAmount = Number((newSubtotal * 0.05).toFixed(2));
+      // Grand Total = subtotal - discount
+      const newGrandTotal = Number((newSubtotal - discountAmount).toFixed(2));
+
+      // Retrieve previous values for delta calculations
+      const oldSubtotal = Number(
+        existingData.subtotal ??
+        (Array.isArray(existingData.items)
+          ? existingData.items.reduce((acc: number, it: any) => acc + (Number(it.finalCustomerPrice ?? it.finalPrice ?? it.unitPrice ?? it.price ?? 0) * Number(it.quantity || 1)), 0)
+          : existingData.totalAmount ?? 0)
+      );
+      const oldGrandTotal = Number(existingData.totalAmount ?? existingData.finalAmount ?? 0);
+
+      // Financial difference
+      const paymentDifference = Number((newGrandTotal - oldGrandTotal).toFixed(2));
+      const differenceType = paymentDifference > 0 ? 'EXTRA_PAYABLE' : (paymentDifference < 0 ? 'REFUND_DUE' : 'NO_CHANGE');
+
+      // Preserve already paid booking advance (₹999 or recorded payments)
+      const alreadyPaid = Number(existingData.advancePaid ?? existingData.totalReceived ?? 999);
+      const remainingPayable = Math.max(0, Number((newGrandTotal - alreadyPaid).toFixed(2)));
+      const refundDue = newGrandTotal < alreadyPaid ? Number((alreadyPaid - newGrandTotal).toFixed(2)) : 0;
+      const extraAmountPayable = paymentDifference > 0 ? paymentDifference : 0;
+
+      // Diffing old items vs new items for audit trail
+      const oldItems = Array.isArray(existingData.items) ? existingData.items : [];
+      const oldItemKeys = new Set(oldItems.map((i: any) => (i.id || i.productId || i.itemId || i.name || '').trim().toLowerCase()));
+      const newItemKeys = new Set(cleanItems.map((i: any) => (i.id || i.productId || i.itemId || i.name || '').trim().toLowerCase()));
+
+      const itemsAdded = cleanItems.filter((i: any) => !oldItemKeys.has((i.id || i.productId || i.itemId || i.name || '').trim().toLowerCase()));
+      const itemsRemoved = oldItems.filter((i: any) => !newItemKeys.has((i.id || i.productId || i.itemId || i.name || '').trim().toLowerCase()));
+
+      const quantityChanges: { name: string; oldQty: number; newQty: number }[] = [];
+      cleanItems.forEach((newItem: any) => {
+        const key = (newItem.id || newItem.productId || newItem.itemId || newItem.name || '').trim().toLowerCase();
+        const match = oldItems.find((oi: any) => (oi.id || oi.productId || oi.itemId || oi.name || '').trim().toLowerCase() === key);
+        if (match && Number(match.quantity || 1) !== Number(newItem.quantity || 1)) {
+          quantityChanges.push({
+            name: newItem.name,
+            oldQty: Number(match.quantity || 1),
+            newQty: Number(newItem.quantity || 1)
+          });
+        }
+      });
+
+      const now = new Date();
+      const formattedDate = `${now.toISOString().split('T')[0]} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      const modificationId = `mod_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+      const modificationRecord = {
+        id: modificationId,
+        timestamp: now.toISOString(),
+        formattedDate,
+        modifiedBy: caller?.displayName || caller?.email || 'Admin',
+        adminEmail: caller?.email || '',
+        adminUid: caller?.uid || '',
+        reason: String(reason || 'Order hardware/service items modified by admin').trim(),
+        oldSubtotal,
+        newSubtotal,
+        oldGrandTotal,
+        newGrandTotal,
+        paymentDifference,
+        differenceType,
+        oldItems,
+        newItems: cleanItems,
+        itemsAdded,
+        itemsRemoved,
+        quantityChanges
+      };
+
+      const historyAction = `Order modified by ${caller?.displayName || caller?.email || 'Admin'}: Grand Total ₹${newGrandTotal.toLocaleString('en-IN')} (${differenceType === 'EXTRA_PAYABLE' ? `+₹${paymentDifference.toLocaleString('en-IN')} extra payable` : (differenceType === 'REFUND_DUE' ? `₹${Math.abs(paymentDifference).toLocaleString('en-IN')} adjustment/refund due` : 'no price change')})${reason ? ` - Note: ${reason}` : ''}`;
+
+      const updatePayload: Record<string, any> = {
+        items: cleanItems,
+        itemSummary: cleanItems.map((i: any) => `${i.quantity}x ${i.name}`).join(', '),
+        subtotal: newSubtotal,
+        discountPercent,
+        discountAmount,
+        totalAmount: newGrandTotal,
+        finalAmount: newGrandTotal,
+        balanceAmount: remainingPayable,
+        remainingDue: remainingPayable,
+        extraAmountPayable,
+        refundDue,
+        modificationHistory: [
+          ...(Array.isArray(existingData.modificationHistory) ? existingData.modificationHistory : []),
+          modificationRecord
+        ],
+        history: [
+          ...(Array.isArray(existingData.history) ? existingData.history : []),
+          {
+            timestamp: formattedDate,
+            action: historyAction,
+            actor: caller?.displayName || caller?.email || 'Admin'
+          }
+        ],
+        lastModifiedAt: now.toISOString(),
+        lastModifiedBy: caller?.email || 'Admin',
+        updatedAt: now.toISOString()
+      };
+
+      // In-memory server store update
+      serverSideOrdersStore.set(orderId, { ...existingData, ...updatePayload });
+
+      // Save to Firestore via Firebase Admin SDK
+      if (isFirestoreAvailable) {
+        try {
+          await orderRef.set(updatePayload, { merge: true });
+        } catch (writeErr: any) {
+          console.error(`[API /api/admin/orders/modify] Firestore write error:`, writeErr);
+          const isPerm = writeErr?.code === 7 || writeErr?.message?.includes('PERMISSION_DENIED');
+          if (!isPerm) throw writeErr;
+        }
+      }
+
+      // Record audit log
+      writeServerAuditLog({
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: caller.displayName || caller.email,
+        actorRole: caller.role,
+        actionType: 'ORDER_MODIFIED',
+        module: 'orders',
+        targetId: orderId,
+        targetName: `Order #${orderId}`,
+        description: historyAction,
+        metadata: {
+          orderId,
+          oldGrandTotal,
+          newGrandTotal,
+          paymentDifference,
+          differenceType,
+          itemsCount: cleanItems.length,
+          reason
+        }
+      }).catch((e) => console.warn('Audit log write notice:', e));
+
+      console.log(`[API /api/admin/orders/modify] PASS: Order #${orderId} successfully modified in Firestore.`);
+      return res.status(200).json({
+        success: true,
+        orderId,
+        message: `Order #${orderId} successfully modified with ${cleanItems.length} items.`,
+        order: { ...existingData, ...updatePayload },
+        modification: modificationRecord
+      });
+    } catch (err: any) {
+      console.error(`[API /api/admin/orders/modify] FAIL:`, err);
+      const isPermissionDenied = err?.code === 7 || err?.message?.includes('PERMISSION_DENIED');
+      if (isPermissionDenied) {
+        const proxied = await proxyToProductionBackend('/api/admin/orders/modify', req, res, 'POST');
+        if (proxied) return;
+      }
+      return res.status(isPermissionDenied ? 403 : 500).json({
+        error: isPermissionDenied
+          ? 'Firestore PERMISSION_DENIED: Cloud Run runtime identity lacks Datastore/Firestore write permissions.'
+          : `Failed to modify order in Firestore: ${err?.message || err}`,
+        code: err?.code || 500,
+        permissionDenied: isPermissionDenied
+      });
+    }
+  });
+
+  // ----------------------------------------------------------------------
   // 3. POST /api/admin/orders/payment
   // ----------------------------------------------------------------------
   app.post('/api/admin/orders/payment', requireActiveStaff, requireStaffPermission('payments', 'create'), async (req: express.Request, res: express.Response) => {

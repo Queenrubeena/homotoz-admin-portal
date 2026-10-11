@@ -337,6 +337,41 @@ export interface Order {
     action: string;
     actor: string;
   }[];
+  subtotal?: number;
+  discountPercent?: number;
+  modificationHistory?: OrderModificationRecord[];
+  lastModifiedAt?: string;
+  lastModifiedBy?: string;
+  extraAmountPayable?: number;
+  refundDue?: number;
+}
+
+export interface OrderModificationQuantityChange {
+  name: string;
+  oldQty: number;
+  newQty: number;
+}
+
+export interface OrderModificationRecord {
+  id: string;
+  timestamp: string;
+  formattedDate?: string;
+  modifiedBy: string;
+  adminEmail?: string;
+  adminUid?: string;
+  reason?: string;
+  oldSubtotal: number;
+  newSubtotal: number;
+  oldGrandTotal: number;
+  newGrandTotal: number;
+  paymentDifference: number; // positive = extra payable, negative = refund/adjustment due
+  differenceType: 'EXTRA_PAYABLE' | 'REFUND_DUE' | 'NO_CHANGE';
+  oldItems: OrderItem[];
+  newItems: OrderItem[];
+  itemsAdded?: OrderItem[];
+  itemsRemoved?: OrderItem[];
+  quantityChanges?: OrderModificationQuantityChange[];
+  changesSummary?: string[];
 }
 
 export interface ServiceComplaintRequest {

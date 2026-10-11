@@ -390,12 +390,12 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     }
   };
 
-  // Bulk Import Single Item Handler with itemType-specific GST calculation
+  // Bulk Import Single Item Handler with canonical Cost + Profit pricing
   const handleImportSingleItem = async (item: PramaCatalogItemTemplate) => {
     const hardwareGstRate = Number(settings?.defaultHardwareGst ?? 18);
     const serviceGstRate = Number(settings?.defaultServiceGst ?? 18);
     const effectiveGst = item.itemType === 'INSTALLATION' ? serviceGstRate : hardwareGstRate;
-    const finalPrice = Math.round(item.basePrice + (item.basePrice * effectiveGst) / 100);
+    const pricing = getInitialCostAndProfit(null, { basePrice: item.basePrice });
 
     await addProduct({
       productId: item.productId,
@@ -418,12 +418,16 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
       specification: item.specifications,
       specifications: item.specifications,
       description: item.description,
-      basePrice: item.basePrice,
-      price: item.basePrice,
+      productCost: pricing.productCost,
+      profitAmount: pricing.profitAmount,
+      basePrice: pricing.productCost + pricing.profitAmount,
+      price: pricing.finalCustomerPrice,
       unitType: item.unitType,
       gstRate: effectiveGst,
       gstPercent: effectiveGst,
-      finalPrice: finalPrice,
+      gstAmount: pricing.gstAmount,
+      finalPrice: pricing.finalCustomerPrice,
+      finalCustomerPrice: pricing.finalCustomerPrice,
       imageUrl: item.imageUrl || '',
       active: true,
       isActive: true,
@@ -445,10 +449,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
     );
 
     if (existing) {
-      // PRESERVE manual Admin changes (price, image, name, active, unit, custom GST)
-      const basePrice = existing.basePrice !== undefined ? existing.basePrice : (existing.price !== undefined ? existing.price : item.basePrice);
-      const customGst = existing.gstRate !== undefined ? existing.gstRate : (existing.gstPercent !== undefined ? existing.gstPercent : effectiveGst);
-      const finalPrice = basePrice > 0 ? Math.round(basePrice + (basePrice * customGst) / 100) : 0;
+      // PRESERVE manual Admin changes (all price fields, image, name, active, unit)
       const imageUrl = existing.imageUrl || item.imageUrl || '';
       const name = existing.name || existing.productName || item.name;
       const unitType = existing.unitType || item.unitType;
@@ -470,18 +471,23 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         specifications: existing.specifications || existing.specification || item.specifications,
         specification: existing.specifications || existing.specification || item.specifications,
         description: existing.description || item.description,
-        basePrice,
-        price: basePrice,
+        // Preserve exact existing pricing fields byte-for-byte
+        productCost: existing.productCost,
+        profitAmount: existing.profitAmount,
+        basePrice: existing.basePrice,
+        price: existing.finalCustomerPrice ?? existing.price,
         unitType,
-        gstRate: customGst,
-        gstPercent: customGst,
-        finalPrice,
+        gstRate: existing.gstRate ?? effectiveGst,
+        gstPercent: existing.gstPercent ?? effectiveGst,
+        gstAmount: existing.gstAmount,
+        finalPrice: existing.finalCustomerPrice ?? existing.finalPrice,
+        finalCustomerPrice: existing.finalCustomerPrice,
         imageUrl,
         active,
         isActive: active
       });
     } else {
-      const finalPrice = item.basePrice > 0 ? Math.round(item.basePrice + (item.basePrice * effectiveGst) / 100) : 0;
+      const pricing = item.basePrice > 0 ? getInitialCostAndProfit(null, { basePrice: item.basePrice }) : calculateCostProfitPricing(0, 0, effectiveGst);
       await addProduct({
         productId: item.productId,
         categoryId: 'cat-homesecurity',
@@ -499,12 +505,16 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
         specification: item.specifications,
         specifications: item.specifications,
         description: item.description,
-        basePrice: item.basePrice,
-        price: item.basePrice,
+        productCost: pricing.productCost,
+        profitAmount: pricing.profitAmount,
+        basePrice: pricing.productCost + pricing.profitAmount,
+        price: pricing.finalCustomerPrice,
         unitType: item.unitType,
         gstRate: effectiveGst,
         gstPercent: effectiveGst,
-        finalPrice: finalPrice,
+        gstAmount: pricing.gstAmount,
+        finalPrice: pricing.finalCustomerPrice,
+        finalCustomerPrice: pricing.finalCustomerPrice,
         imageUrl: item.imageUrl || '',
         active: true,
         isActive: true,

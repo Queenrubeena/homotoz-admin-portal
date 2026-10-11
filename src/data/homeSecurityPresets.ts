@@ -33,7 +33,7 @@ export function calculateGstForYashicomItem(
 ): { gstRate: number; finalPrice: number } {
   const isService = item.itemType === 'INSTALLATION' || item.unitType === 'Per Service';
   const gstRate = isService ? Number(defaultServiceGst ?? 18) : Number(defaultHardwareGst ?? 18);
-  const finalPrice = item.basePrice > 0 ? Math.round(item.basePrice + (item.basePrice * gstRate) / 100) : 0;
+  const finalPrice = Number(item.basePrice) || 0;
   return { gstRate, finalPrice };
 }
 
@@ -165,7 +165,7 @@ export function getYashicomAudioDoorPhonePresets(
   return RAW_YASHICOM_AUDIO_DOOR_PHONE_MASTER_DEFINITIONS.map((def) => {
     const isService = def.itemType === 'INSTALLATION' || def.unitType === 'Per Service';
     const gstRate = isService ? Number(defaultServiceGst ?? 18) : Number(defaultHardwareGst ?? 18);
-    const finalPrice = def.basePrice > 0 ? Math.round(def.basePrice + (def.basePrice * gstRate) / 100) : 0;
+    const finalPrice = Number(def.basePrice) || 0;
 
     return {
       ...def,

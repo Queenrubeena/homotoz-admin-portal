@@ -84,23 +84,62 @@ export function getInitialCostAndProfit(
     !isNaN(Number(product.productCost)) &&
     !isNaN(Number(product.profitAmount))
   ) {
-    return calculateCostProfitPricing(product.productCost, product.profitAmount, rate);
+    const cost = Math.max(0, Math.round(Number(product.productCost) * 100) / 100);
+    const profit = Math.max(0, Math.round(Number(product.profitAmount) * 100) / 100);
+    const calculatedGst = Number(((profit * rate) / 100).toFixed(2));
+    const calculatedFinal = Number((cost + profit + calculatedGst).toFixed(2));
+    return {
+      productCost: cost,
+      profitAmount: profit,
+      gstRate: rate,
+      gstAmount: calculatedGst,
+      finalCustomerPrice: calculatedFinal
+    };
   }
 
-  // Case 2: Fallback explicitly specified
+  // Case 2: Product has finalCustomerPrice or finalPrice already stored in Firestore
+  const savedFinal = Number(product?.finalCustomerPrice ?? product?.finalPrice ?? 0);
+  if (savedFinal > 0) {
+    if (product?.productCost !== undefined && !isNaN(Number(product.productCost)) && Number(product.productCost) <= savedFinal) {
+      const cost = Math.max(0, Math.round(Number(product.productCost) * 100) / 100);
+      const remaining = Math.max(0, savedFinal - cost);
+      const profit = rate > 0 ? Math.round((remaining / (1 + rate / 100)) * 100) / 100 : remaining;
+      const gstAmount = Number(((profit * rate) / 100).toFixed(2));
+      return {
+        productCost: cost,
+        profitAmount: profit,
+        gstRate: rate,
+        gstAmount,
+        finalCustomerPrice: savedFinal
+      };
+    }
+    // Preserves the exact master finalCustomerPrice without synthetic 70/30 manufacture
+    return {
+      productCost: savedFinal,
+      profitAmount: 0,
+      gstRate: rate,
+      gstAmount: 0,
+      finalCustomerPrice: savedFinal
+    };
+  }
+
+  // Case 3: Fallback explicitly specified
   if (fallbackDefaults?.cost !== undefined && fallbackDefaults?.profit !== undefined) {
     return calculateCostProfitPricing(fallbackDefaults.cost, fallbackDefaults.profit, rate);
   }
 
-  // Case 3: Decompose existing basePrice or finalCustomerPrice
+  // Case 4: Existing basePrice without tax manufacture
   const existingBase = Number(product?.basePrice ?? product?.price ?? fallbackDefaults?.basePrice ?? 0);
   if (existingBase > 0) {
-    // Derive sensible initial split: ~70% cost, ~30% profit
-    const estimatedCost = Math.round(existingBase * 0.7);
-    const estimatedProfit = existingBase - estimatedCost;
-    return calculateCostProfitPricing(estimatedCost, estimatedProfit, rate);
+    return {
+      productCost: existingBase,
+      profitAmount: 0,
+      gstRate: rate,
+      gstAmount: 0,
+      finalCustomerPrice: existingBase
+    };
   }
 
-  // Case 4: Standard default matching canonical example: ₹950 cost + ₹350 profit = ₹1,363
+  // Case 5: Standard default for new unpriced item matching canonical example: ₹950 cost + ₹350 profit = ₹1,363
   return calculateCostProfitPricing(950, 350, rate);
 }

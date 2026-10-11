@@ -52,7 +52,7 @@ export function auditCatalogItem(item: Product | ServiceItem, type: 'product' | 
   const name = 'productName' in item && item.productName ? item.productName : ('serviceName' in item ? item.serviceName : item.name || 'Untitled');
   const basePrice = item.basePrice ?? ('price' in item ? item.price : 0) ?? ('pricePerUnit' in item ? item.pricePerUnit : 0) ?? 0;
   const gstRate = item.gstRate ?? item.gstPercent ?? 18;
-  const finalPrice = item.finalCustomerPrice ?? item.finalPrice ?? Math.round(basePrice + (basePrice * gstRate) / 100);
+  const finalPrice = item.finalCustomerPrice ?? item.finalPrice ?? ('productCost' in item && item.productCost !== undefined && item.profitAmount !== undefined ? Number(item.productCost) + Number(item.profitAmount) + Number(((Number(item.profitAmount) * gstRate) / 100).toFixed(2)) : basePrice);
   const brand = item.brand || 'Unassigned';
   const category = item.category || ('categoryName' in item ? item.categoryName : '') || 'Unassigned';
   const variant = item.variant || ('productType' in item ? (item as Product).productType : '') || 'Standard';

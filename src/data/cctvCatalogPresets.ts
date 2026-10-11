@@ -382,12 +382,10 @@ export function getGstRateForItemType(
 }
 
 /**
- * Calculates final price given base price and tax percentage.
+ * Calculates final price given base price and tax percentage without adding full GST to base.
  */
-export function calculateFinalPriceWithGst(basePrice: number, gstRate: number): number {
-  const base = Number(basePrice) || 0;
-  const rate = Number(gstRate) || 0;
-  return Math.round(base + (base * rate) / 100);
+export function calculateFinalPriceWithGst(basePrice: number, _gstRate: number = 18): number {
+  return Number(basePrice) || 0;
 }
 
 /**
